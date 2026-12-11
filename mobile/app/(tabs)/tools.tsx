@@ -16,6 +16,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Speech from 'expo-speech';
 import { Volume2, VolumeX, Wand2, Mic, Languages, Image as ImageIcon, RefreshCw } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
+import { BlurTargetProvider } from '../../src/theme/BlurTargetContext';
 import { API_BASE } from '../../src/api/client';
 import AmbientBackground from '../../src/components/AmbientBackground';
 import GlassSurface from '../../src/components/GlassSurface';
@@ -390,7 +391,7 @@ function TextToImage({ tokens }: { tokens: any }) {
 }
 
 // ─── Main screen ─────────────────────────────────────────────────────────────
-export default function ToolsScreen() {
+function ToolsScreenContent() {
   const { tokens } = useTheme();
 
   return (
@@ -418,6 +419,14 @@ export default function ToolsScreen() {
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+export default function ToolsScreen() {
+  return (
+    <BlurTargetProvider>
+      <ToolsScreenContent />
+    </BlurTargetProvider>
   );
 }
 

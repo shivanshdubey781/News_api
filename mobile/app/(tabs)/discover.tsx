@@ -29,6 +29,7 @@ import {
 } from 'lucide-react-native';
 import { useQuery } from '@tanstack/react-query';
 import { useTheme } from '../../src/theme/ThemeContext';
+import { BlurTargetProvider, useBlurTarget } from '../../src/theme/BlurTargetContext';
 import { useAiStore } from '../../src/store/aiStore';
 import { searchArticles, fetchByCategory } from '../../src/api/client';
 import ArticleCard from '../../src/components/ArticleCard';
@@ -54,8 +55,9 @@ type BentoRow =
   | { type: 'hero'; key: string; article: Article }
   | { type: 'pair'; key: string; left: Article; right?: Article };
 
-export default function DiscoverScreen() {
+function DiscoverScreenContent() {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
   const router = useRouter();
   const { open } = useAiStore();
   const [query, setQuery] = useState('');
@@ -232,7 +234,8 @@ export default function DiscoverScreen() {
                 <BlurView
                   intensity={Platform.OS === 'ios' ? 28 : 18}
                   tint={isDark ? 'dark' : 'light'}
-                  experimentalBlurMethod="dimezisBlurView"
+                  blurTarget={blurTarget}
+                  blurMethod="dimezisBlurViewSdk31Plus"
                   style={StyleSheet.absoluteFill}
                 />
               )}
@@ -313,6 +316,14 @@ export default function DiscoverScreen() {
         />
       )}
     </SafeAreaView>
+  );
+}
+
+export default function DiscoverScreen() {
+  return (
+    <BlurTargetProvider>
+      <DiscoverScreenContent />
+    </BlurTargetProvider>
   );
 }
 

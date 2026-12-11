@@ -5,6 +5,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Newspaper, Search, Briefcase, Wrench, Sparkles, Bot } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
+import { BlurTargetProvider, useBlurTarget } from '../../src/theme/BlurTargetContext';
+import AmbientBackground from '../../src/components/AmbientBackground';
 import AiPanel from '../../src/components/AiPanel';
 import { useAiStore } from '../../src/store/aiStore';
 
@@ -50,16 +52,19 @@ function SparklesFAB() {
   );
 }
 
-export default function TabsLayout() {
+function TabsLayoutInner() {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
   const insets = useSafeAreaInsets();
   const dockBottom = Math.max(insets.bottom, 12);
 
   return (
     <View style={{ flex: 1, backgroundColor: tokens.bg }}>
+      <AmbientBackground />
       <Tabs
         screenOptions={{
           headerShown: false,
+          tabBarHideOnKeyboard: true,
           tabBarStyle: {
             position: 'absolute',
             bottom: dockBottom,
@@ -77,7 +82,6 @@ export default function TabsLayout() {
             shadowOffset: { width: 0, height: 10 },
             shadowOpacity: isDark ? 0.45 : 0.14,
             shadowRadius: 24,
-            elevation: 12,
             overflow: 'hidden',
           },
           tabBarBackground: () => (
@@ -85,7 +89,8 @@ export default function TabsLayout() {
               <BlurView
                 intensity={Platform.OS === 'ios' ? 55 : 30}
                 tint={isDark ? 'dark' : 'light'}
-                experimentalBlurMethod="dimezisBlurView"
+                blurTarget={blurTarget}
+                blurMethod="dimezisBlurViewSdk31Plus"
                 style={StyleSheet.absoluteFill}
               />
               <LinearGradient
@@ -151,6 +156,14 @@ export default function TabsLayout() {
       <SparklesFAB />
       <AiPanel />
     </View>
+  );
+}
+
+export default function TabsLayout() {
+  return (
+    <BlurTargetProvider>
+      <TabsLayoutInner />
+    </BlurTargetProvider>
   );
 }
 

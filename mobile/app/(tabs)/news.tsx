@@ -16,6 +16,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Sparkles, Flame, Layers } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
+import { BlurTargetProvider, useBlurTarget } from '../../src/theme/BlurTargetContext';
 import { useAiStore } from '../../src/store/aiStore';
 import { useNews } from '../../src/api/hooks/useNews';
 import ArticleCard from '../../src/components/ArticleCard';
@@ -26,8 +27,9 @@ import GlassSurface from '../../src/components/GlassSurface';
 import { relativeTime, gradientFromString } from '../../src/utils/format';
 import type { Article } from '../../src/types';
 
-export default function NewsScreen() {
+function NewsScreenContent() {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
   const router = useRouter();
   const { open } = useAiStore();
   const [activeTab, setActiveTab] = useState('for-you');
@@ -171,7 +173,8 @@ export default function NewsScreen() {
         <BlurView
           intensity={Platform.OS === 'ios' ? 45 : 24}
           tint={isDark ? 'dark' : 'light'}
-          experimentalBlurMethod="dimezisBlurView"
+          blurTarget={blurTarget}
+          blurMethod="dimezisBlurViewSdk31Plus"
           style={StyleSheet.absoluteFill}
         />
         <View style={styles.header}>
@@ -246,6 +249,14 @@ export default function NewsScreen() {
         />
       )}
     </SafeAreaView>
+  );
+}
+
+export default function NewsScreen() {
+  return (
+    <BlurTargetProvider>
+      <NewsScreenContent />
+    </BlurTargetProvider>
   );
 }
 

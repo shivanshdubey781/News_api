@@ -1,4 +1,4 @@
-import React, { useCallback } from 'react';
+import React, { useCallback, useRef, type ComponentRef } from 'react';
 import {
   Platform,
   Pressable,
@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { Image } from 'expo-image';
-import { BlurView } from 'expo-blur';
+import { BlurTargetView, BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import Animated, {
   useAnimatedStyle,
@@ -18,6 +18,7 @@ import * as Haptics from 'expo-haptics';
 import { Sparkles, MapPin, Clock } from 'lucide-react-native';
 import type { Article } from '../types';
 import { useTheme } from '../theme/ThemeContext';
+import { useBlurTarget } from '../theme/BlurTargetContext';
 import { relativeTime, readingTime, gradientFromString } from '../utils/format';
 
 interface Props {
@@ -43,6 +44,8 @@ export default function ArticleCard({
   bentoHalf,
 }: Props) {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
+  const imageTargetRef = useRef<ComponentRef<typeof View> | null>(null);
   const scale = useSharedValue(1);
   const [imgFailed, setImgFailed] = React.useState(false);
 
@@ -93,28 +96,30 @@ export default function ArticleCard({
       >
         {/* Full-bleed Hero / Compact Image */}
         <View style={[styles.imageContainer, { height: imageHeight }]}>
-          {article.imageUrl && !imgFailed ? (
-            <Image
-              source={{ uri: article.imageUrl }}
-              style={StyleSheet.absoluteFill}
-              contentFit="cover"
-              transition={300}
-              onError={() => setImgFailed(true)}
-              accessibilityIgnoresInvertColors
-            />
-          ) : (
-            <LinearGradient
-              colors={[gradStart, gradEnd]}
-              style={StyleSheet.absoluteFill}
-            />
-          )}
+          <BlurTargetView ref={imageTargetRef} style={StyleSheet.absoluteFill}>
+            {article.imageUrl && !imgFailed ? (
+              <Image
+                source={{ uri: article.imageUrl }}
+                style={StyleSheet.absoluteFill}
+                contentFit="cover"
+                transition={300}
+                onError={() => setImgFailed(true)}
+                accessibilityIgnoresInvertColors
+              />
+            ) : (
+              <LinearGradient
+                colors={[gradStart, gradEnd]}
+                style={StyleSheet.absoluteFill}
+              />
+            )}
 
-          {/* Soft vignette for contrast */}
-          <LinearGradient
-            colors={['rgba(0,0,0,0.22)', 'transparent', 'rgba(0,0,0,0.68)']}
-            locations={[0, 0.4, 1]}
-            style={StyleSheet.absoluteFill}
-          />
+            {/* Soft vignette for contrast */}
+            <LinearGradient
+              colors={['rgba(0,0,0,0.22)', 'transparent', 'rgba(0,0,0,0.68)']}
+              locations={[0, 0.4, 1]}
+              style={StyleSheet.absoluteFill}
+            />
+          </BlurTargetView>
 
           {/* Top bar: frosted outlet + regional/language micro-pills + sparkle glass button */}
           <View style={styles.topOverlayRow}>
@@ -123,7 +128,8 @@ export default function ArticleCard({
                 <BlurView
                   intensity={Platform.OS === 'ios' ? 35 : 22}
                   tint="dark"
-                  experimentalBlurMethod="dimezisBlurView"
+                  blurTarget={imageTargetRef}
+                  blurMethod="dimezisBlurViewSdk31Plus"
                   style={StyleSheet.absoluteFill}
                 />
                 <Text style={styles.outletOverlay} numberOfLines={1}>
@@ -136,7 +142,8 @@ export default function ArticleCard({
                   <BlurView
                     intensity={Platform.OS === 'ios' ? 35 : 22}
                     tint="dark"
-                    experimentalBlurMethod="dimezisBlurView"
+                    blurTarget={imageTargetRef}
+                    blurMethod="dimezisBlurViewSdk31Plus"
                     style={StyleSheet.absoluteFill}
                   />
                   <MapPin size={10} color="#93C5FD" />
@@ -151,7 +158,8 @@ export default function ArticleCard({
                   <BlurView
                     intensity={Platform.OS === 'ios' ? 35 : 22}
                     tint="dark"
-                    experimentalBlurMethod="dimezisBlurView"
+                    blurTarget={imageTargetRef}
+                    blurMethod="dimezisBlurViewSdk31Plus"
                     style={StyleSheet.absoluteFill}
                   />
                   <Text style={styles.microPillText}>
@@ -170,7 +178,8 @@ export default function ArticleCard({
               <BlurView
                 intensity={Platform.OS === 'ios' ? 40 : 25}
                 tint="dark"
-                experimentalBlurMethod="dimezisBlurView"
+                blurTarget={imageTargetRef}
+                blurMethod="dimezisBlurViewSdk31Plus"
                 style={StyleSheet.absoluteFill}
               />
               <Sparkles size={16} color="#ffffff" />
@@ -188,7 +197,8 @@ export default function ArticleCard({
               <BlurView
                 intensity={Platform.OS === 'ios' ? 46 : 28}
                 tint="dark"
-                experimentalBlurMethod="dimezisBlurView"
+                blurTarget={imageTargetRef}
+                blurMethod="dimezisBlurViewSdk31Plus"
                 style={StyleSheet.absoluteFill}
               />
               <LinearGradient
@@ -233,7 +243,8 @@ export default function ArticleCard({
             <BlurView
               intensity={Platform.OS === 'ios' ? 38 : 22}
               tint={isDark ? 'dark' : 'light'}
-              experimentalBlurMethod="dimezisBlurView"
+              blurTarget={blurTarget}
+              blurMethod="dimezisBlurViewSdk31Plus"
               style={StyleSheet.absoluteFill}
             />
             <Text
@@ -284,7 +295,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 10 },
     shadowOpacity: 0.16,
     shadowRadius: 20,
-    elevation: 7,
   },
   imageContainer: {
     width: '100%',

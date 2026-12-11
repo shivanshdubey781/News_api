@@ -1,21 +1,28 @@
 import React from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
+import { BlurTargetView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../theme/ThemeContext';
+import { useBlurTarget } from '../theme/BlurTargetContext';
 
 /**
- * Soft ambient gradient orbs behind scrollable screens so frosted glass cards
- * visibly refract depth and color as the user scrolls.
+ * Soft ambient gradient orbs wrapped in BlurTargetView behind scrollable screens
+ * so sibling BlurViews on the same screen sample and refract depth cleanly.
  */
 export default function AmbientBackground() {
   const { tokens, isDark } = useTheme();
+  const blurTargetRef = useBlurTarget();
 
-  const orb1 = tokens.ambientOrb1 ?? (isDark ? 'rgba(37,99,235,0.24)' : 'rgba(59,130,246,0.16)');
-  const orb2 = tokens.ambientOrb2 ?? (isDark ? 'rgba(124,58,237,0.20)' : 'rgba(139,92,246,0.13)');
-  const orb3 = tokens.ambientOrb3 ?? (isDark ? 'rgba(16,185,129,0.14)' : 'rgba(16,185,129,0.10)');
+  const orb1 = tokens.ambientOrb1 ?? (isDark ? 'rgba(37,99,235,0.24)' : 'rgba(59,130,246,0.35)');
+  const orb2 = tokens.ambientOrb2 ?? (isDark ? 'rgba(124,58,237,0.20)' : 'rgba(139,92,246,0.35)');
+  const orb3 = tokens.ambientOrb3 ?? (isDark ? 'rgba(16,185,129,0.14)' : 'rgba(16,185,129,0.32)');
 
   return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="none">
+    <BlurTargetView
+      ref={blurTargetRef}
+      style={StyleSheet.absoluteFill}
+      pointerEvents="none"
+    >
       <LinearGradient
         colors={[orb1, 'transparent']}
         start={{ x: 0.1, y: 0 }}
@@ -34,7 +41,7 @@ export default function AmbientBackground() {
         end={{ x: 0.8, y: 0.2 }}
         style={styles.orbBottomLeft}
       />
-    </View>
+    </BlurTargetView>
   );
 }
 

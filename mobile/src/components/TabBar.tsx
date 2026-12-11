@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { useTheme } from '../theme/ThemeContext';
+import { useBlurTarget } from '../theme/BlurTargetContext';
 
 const TABS = [
   { id: 'for-you', label: 'For You' },
@@ -25,6 +26,7 @@ interface Props {
 
 export default function TabBar({ activeTab, onTabChange }: Props) {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
 
   return (
     <View style={[styles.container, { borderBottomColor: tokens.border }]}>
@@ -56,7 +58,8 @@ export default function TabBar({ activeTab, onTabChange }: Props) {
               <BlurView
                 intensity={Platform.OS === 'ios' ? 28 : 16}
                 tint={isDark ? 'dark' : 'light'}
-                experimentalBlurMethod="dimezisBlurView"
+                blurTarget={blurTarget}
+                blurMethod="dimezisBlurViewSdk31Plus"
                 style={StyleSheet.absoluteFill}
               />
               <Text

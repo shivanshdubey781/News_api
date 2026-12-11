@@ -32,6 +32,7 @@ import {
   FileText,
 } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
+import { BlurTargetProvider, useBlurTarget } from '../../src/theme/BlurTargetContext';
 import { useAiStore } from '../../src/store/aiStore';
 import { streamAsk } from '../../src/api/streaming';
 import AmbientBackground from '../../src/components/AmbientBackground';
@@ -84,8 +85,9 @@ function TypingIndicator() {
   );
 }
 
-export default function ChatScreen() {
+function ChatScreenContent() {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
   const insets = useSafeAreaInsets();
   const {
     context,
@@ -265,7 +267,8 @@ export default function ChatScreen() {
         <BlurView
           intensity={Platform.OS === 'ios' ? 45 : 24}
           tint={isDark ? 'dark' : 'light'}
-          experimentalBlurMethod="dimezisBlurView"
+          blurTarget={blurTarget}
+          blurMethod="dimezisBlurViewSdk31Plus"
           style={StyleSheet.absoluteFill}
         />
         <View style={styles.headerTitleGroup}>
@@ -389,7 +392,8 @@ export default function ChatScreen() {
           <BlurView
             intensity={Platform.OS === 'ios' ? 48 : 26}
             tint={isDark ? 'dark' : 'light'}
-            experimentalBlurMethod="dimezisBlurView"
+            blurTarget={blurTarget}
+            blurMethod="dimezisBlurViewSdk31Plus"
             style={StyleSheet.absoluteFill}
           />
 
@@ -461,6 +465,14 @@ export default function ChatScreen() {
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
+  );
+}
+
+export default function ChatScreen() {
+  return (
+    <BlurTargetProvider>
+      <ChatScreenContent />
+    </BlurTargetProvider>
   );
 }
 

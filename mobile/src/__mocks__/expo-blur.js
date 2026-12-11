@@ -11,6 +11,18 @@ function BlurView({ children, style, ...rest }) {
   );
 }
 
+const BlurTargetView = React.forwardRef(function BlurTargetView(
+  { children, style, ...rest },
+  ref,
+) {
+  return React.createElement(
+    View,
+    { ref, testID: 'blur-target-view', style, ...rest },
+    children,
+  );
+});
+
 module.exports = {
   BlurView,
+  BlurTargetView,
 };

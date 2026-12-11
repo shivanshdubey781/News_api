@@ -28,6 +28,7 @@ import {
   ShieldCheck,
 } from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
+import { BlurTargetProvider, useBlurTarget } from '../../src/theme/BlurTargetContext';
 import {
   useCases,
   useCreateCase,
@@ -41,8 +42,9 @@ import AmbientBackground from '../../src/components/AmbientBackground';
 import GlassSurface from '../../src/components/GlassSurface';
 import type { Case, Article, AiHistoryEntry } from '../../src/types';
 
-export default function CasesScreen() {
+function CasesScreenContent() {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
   const router = useRouter();
   const { setContext } = useAiStore();
 
@@ -368,7 +370,8 @@ export default function CasesScreen() {
         <BlurView
           intensity={Platform.OS === 'ios' ? 45 : 24}
           tint={isDark ? 'dark' : 'light'}
-          experimentalBlurMethod="dimezisBlurView"
+          blurTarget={blurTarget}
+          blurMethod="dimezisBlurViewSdk31Plus"
           style={StyleSheet.absoluteFill}
         />
         <View style={styles.header}>
@@ -517,7 +520,8 @@ export default function CasesScreen() {
 
       {/* Modal 1: Write New Case */}
       <Modal visible={showCreateModal} animationType="slide" presentationStyle="pageSheet">
-        <View style={[styles.modal, { backgroundColor: tokens.bg }]}>
+        <BlurTargetProvider>
+          <View style={[styles.modal, { backgroundColor: tokens.bg }]}>
           <AmbientBackground />
           <View style={styles.modalHeaderRow}>
             <Text style={[styles.modalTitle, { color: tokens.primary }]}>Write Investigation Case</Text>
@@ -584,11 +588,13 @@ export default function CasesScreen() {
             </Pressable>
           </View>
         </View>
+        </BlurTargetProvider>
       </Modal>
 
       {/* Modal 2: AI Scout & Article Picker Modal */}
       <Modal visible={scoutModalVisible} animationType="slide" presentationStyle="pageSheet">
-        <View style={[styles.modal, { backgroundColor: tokens.bg }]}>
+        <BlurTargetProvider>
+          <View style={[styles.modal, { backgroundColor: tokens.bg }]}>
           <AmbientBackground />
           <View style={styles.modalHeaderRow}>
             <View style={{ flex: 1 }}>
@@ -670,8 +676,17 @@ export default function CasesScreen() {
             <Text style={[styles.doneBtnText, { color: '#fff' }]}>Done</Text>
           </Pressable>
         </View>
+        </BlurTargetProvider>
       </Modal>
     </SafeAreaView>
+  );
+}
+
+export default function CasesScreen() {
+  return (
+    <BlurTargetProvider>
+      <CasesScreenContent />
+    </BlurTargetProvider>
   );
 }
 

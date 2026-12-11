@@ -3,6 +3,7 @@ import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'reac
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useTheme } from '../theme/ThemeContext';
+import { useBlurTarget } from '../theme/BlurTargetContext';
 
 interface GlassSurfaceProps {
   children: React.ReactNode;
@@ -28,6 +29,7 @@ export default function GlassSurface({
   noBorder = false,
 }: GlassSurfaceProps) {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
 
   const fallbackBg =
     variant === 'strong'
@@ -65,7 +67,8 @@ export default function GlassSurface({
       <BlurView
         intensity={Platform.OS === 'ios' ? intensity : Math.min(intensity, 32)}
         tint={isDark ? 'dark' : 'light'}
-        experimentalBlurMethod="dimezisBlurView"
+        blurTarget={blurTarget}
+        blurMethod="dimezisBlurViewSdk31Plus"
         style={StyleSheet.absoluteFill}
       />
       <LinearGradient
@@ -87,6 +90,5 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.12,
     shadowRadius: 18,
-    elevation: 5,
   },
 });

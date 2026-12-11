@@ -8,9 +8,11 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useTheme } from '../theme/ThemeContext';
+import { useBlurTarget } from '../theme/BlurTargetContext';
 
 export default function SkeletonCard() {
   const { tokens, isDark } = useTheme();
+  const blurTarget = useBlurTarget();
   const opacity = useSharedValue(1);
 
   useEffect(() => {
@@ -36,7 +38,8 @@ export default function SkeletonCard() {
       <BlurView
         intensity={Platform.OS === 'ios' ? 30 : 20}
         tint={isDark ? 'dark' : 'light'}
-        experimentalBlurMethod="dimezisBlurView"
+        blurTarget={blurTarget}
+        blurMethod="dimezisBlurViewSdk31Plus"
         style={StyleSheet.absoluteFill}
       />
       <Animated.View
@@ -64,7 +67,6 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     overflow: 'hidden',
     borderWidth: 1,
-    elevation: 4,
   },
   image: {
     height: 240,
