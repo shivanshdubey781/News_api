@@ -27,5 +27,7 @@ async def health() -> HealthResponse:
         gemini_available=settings.gemini_available,
         mongodb_connected=mongo_ok,
         vector_store_ready=vs_ok,
+        newsdata_available=settings.newsdata_available,
+        gnews_available=settings.gnews_available,
     )
 

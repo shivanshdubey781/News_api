@@ -89,20 +89,4 @@ export const handlers = [
     return HttpResponse.json({ ok: true });
   }),
 
-  // Auth
-  http.get('/api/auth/me', () => {
-    return HttpResponse.json({ id: 'user-1', email: 'journalist@example.com', name: 'Alex Reporter' });
-  }),
-
-  http.post('/api/auth/login', async ({ request }) => {
-    const body = await request.json() as { email: string; password: string };
-    if (body.email && body.password) {
-      return HttpResponse.json({ id: 'user-1', email: body.email, name: 'Alex Reporter' });
-    }
-    return new HttpResponse('Invalid credentials', { status: 401 });
-  }),
-
-  http.post('/api/auth/logout', () => {
-    return HttpResponse.json({ ok: true });
-  }),
 ];

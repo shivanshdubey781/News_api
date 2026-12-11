@@ -1,0 +1,20 @@
+[Unit]
+Description=NewsDesk AI service (FastAPI)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=newsapp
+Group=newsapp
+WorkingDirectory=/opt/news-generator/ai-service
+Environment=NODE_ENV=production
+ExecStart=/opt/news-generator/ai-service/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8011 --workers 1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

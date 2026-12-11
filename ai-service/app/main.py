@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import logging
 import sys
+import asyncio
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -34,6 +36,19 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+async def _daily_chat_training_scheduler():
+    """Run local adapter training once daily while this service is online."""
+    from app.local_training import train_daily_chat_adapter
+
+    while True:
+        now = datetime.now(timezone.utc)
+        next_run = now.replace(hour=settings.local_training_hour_utc, minute=0, second=0, microsecond=0)
+        if next_run <= now:
+            next_run += timedelta(days=1)
+        await asyncio.sleep((next_run - now).total_seconds())
+        await asyncio.to_thread(train_daily_chat_adapter)
+
+
 # ---------------------------------------------------------------------------
 # Lifespan (startup / shutdown)
 # ---------------------------------------------------------------------------
@@ -42,6 +57,11 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     # --- Startup ---
     logger.info("AI Service starting up...")
+    training_task = None
+
+    if settings.enable_daily_chat_training:
+        logger.info("Daily local chat fine-tuning enabled (UTC hour %d, base model configured=%s).",
+                    settings.local_training_hour_utc, bool(settings.local_training_base_model))
 
     # Security: fail if .env could be committed
     try:
@@ -75,9 +95,18 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         logger.error("Vector store startup check failed: %s", type(exc).__name__)
 
+    if settings.enable_daily_chat_training:
+        training_task = asyncio.create_task(_daily_chat_training_scheduler())
+
     yield
 
     # --- Shutdown ---
+    if training_task:
+        training_task.cancel()
+        try:
+            await training_task
+        except asyncio.CancelledError:
+            pass
     logger.info("AI Service shutting down.")
 
 
@@ -101,7 +130,7 @@ app = FastAPI(
 # CORS — restrict in production to the Express gateway's origin
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:4000"],
+    allow_origins=["http://localhost:5173", "http://localhost:3005"],
     allow_credentials=True,
     allow_methods=["GET", "POST"],
     allow_headers=["X-Internal-Token", "Content-Type"],
@@ -149,8 +178,8 @@ app.include_router(sources.router)
 if __name__ == "__main__":
     uvicorn.run(
         "app.main:app",
-        host="0.0.0.0",
-        port=8001,
+        host=settings.ai_service_host,
+        port=settings.ai_service_port,
         reload=True,
         log_level=settings.log_level.lower(),
     )

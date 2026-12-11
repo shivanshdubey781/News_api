@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArticleCard } from '../components/ArticleCard';
 import { AiPanel } from '../components/AiPanel';
 import { ListSkeleton } from '../components/Skeleton';
-import { useNews } from '../api/hooks/useNews';
+import { useNewsInfinite } from '../api/hooks/useNews';
 import type { Article, NewsFilters } from '../api/types';
 
 const SOURCE_TYPES = [
@@ -21,9 +21,28 @@ export const Discover: React.FC = () => {
   const [submitted, setSubmitted] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
   const [selectedArticle, setSelectedArticle] = useState<Article | undefined>();
+  const loadMoreRef = useRef<HTMLDivElement>(null);
 
-  const searchFilters: NewsFilters = submitted ? { ...filters, query } : {};
-  const { data: results, isLoading, error, refetch } = useNews(Object.keys(searchFilters).length > 0 ? searchFilters : undefined);
+  const searchFilters: NewsFilters = useMemo(() => {
+    if (!submitted) return {};
+    const indiaTopic = filters.topic?.toLowerCase() === 'india';
+    return { ...filters, topic: indiaTopic ? undefined : filters.topic,
+      country: indiaTopic ? 'in' : filters.country, query };
+  }, [filters, query, submitted]);
+  const newsQuery = useNewsInfinite(searchFilters, submitted);
+  const results = newsQuery.data?.pages.flat() || [];
+  const isLoading = newsQuery.isLoading;
+  const error = newsQuery.error;
+
+  useEffect(() => {
+    const sentinel = loadMoreRef.current;
+    if (!submitted || !sentinel || !newsQuery.hasNextPage || newsQuery.isFetchingNextPage) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) void newsQuery.fetchNextPage();
+    }, { rootMargin: '500px' });
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [submitted, newsQuery.hasNextPage, newsQuery.isFetchingNextPage, newsQuery.fetchNextPage]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,6 +99,19 @@ export const Discover: React.FC = () => {
                 {TOPICS.map((t) => (
                   <option key={t} value={t}>{t || 'Topic'}</option>
                 ))}
+              </select>
+            </div>
+
+            <div className="flex-shrink-0">
+              <label htmlFor="country-filter" className="sr-only">Country</label>
+              <select
+                id="country-filter"
+                value={filters.country || ''}
+                onChange={(e) => setFilters((f) => ({ ...f, country: e.target.value || undefined }))}
+                className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl px-3 py-2 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-accent)] transition-colors"
+              >
+                <option value="">All countries</option>
+                <option value="in">India</option>
               </select>
             </div>
 
@@ -157,7 +189,7 @@ export const Discover: React.FC = () => {
         ) : error ? (
           <div className="mx-4 mt-4 p-4 rounded-2xl bg-[var(--color-surface)] border border-[var(--color-border)]" role="alert">
             <p className="text-sm text-[var(--color-text)] mb-2">Search failed. Please try again.</p>
-            <button onClick={() => refetch()} className="px-3 py-1.5 rounded-lg bg-[var(--color-accent)] text-[var(--color-accent-fg)] text-xs touch-target">
+            <button onClick={() => newsQuery.refetch()} className="px-3 py-1.5 rounded-lg bg-[var(--color-accent)] text-[var(--color-accent-fg)] text-xs touch-target">
               Retry
             </button>
           </div>
@@ -170,12 +202,19 @@ export const Discover: React.FC = () => {
           </div>
         ) : (
           <div className="p-4 space-y-3">
-            <p className="text-xs font-mono text-[var(--color-text-secondary)]">
-              {results?.length} result{results?.length !== 1 ? 's' : ''}
-            </p>
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-mono text-[var(--color-text-secondary)]">
+                {results.length} result{results.length !== 1 ? 's' : ''}
+              </p>
+              <button onClick={() => newsQuery.refetch()} disabled={newsQuery.isFetching} className="px-3 py-1.5 rounded-lg border border-[var(--color-border)] text-xs disabled:opacity-50">
+                {newsQuery.isFetching ? 'Refreshing…' : 'Refresh'}
+              </button>
+            </div>
             {results?.map((article) => (
               <ArticleCard key={article.id} article={article} onSparkle={handleSparkle} />
             ))}
+            {newsQuery.hasNextPage && <div ref={loadMoreRef} className="py-4 text-center text-xs text-[var(--color-text-secondary)]">{newsQuery.isFetchingNextPage ? 'Finding more stories…' : 'Scroll for more stories'}</div>}
+            {!newsQuery.hasNextPage && results.length > 0 && <p className="py-4 text-center text-xs text-[var(--color-text-secondary)]">You’re up to date. Refresh to search again.</p>}
           </div>
         )}
       </div>

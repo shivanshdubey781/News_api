@@ -7,7 +7,6 @@ import { Discover } from './pages/Discover';
 import { Cases } from './pages/Cases';
 import { CaseDetail } from './pages/CaseDetail';
 import { Profile } from './pages/Profile';
-import { Login } from './pages/Login';
 import { BottomNav } from './components/BottomNav';
 
 const queryClient = new QueryClient({
@@ -33,7 +32,6 @@ export default function App() {
               <Route path="/cases" element={<Cases />} />
               <Route path="/cases/:id" element={<CaseDetail />} />
               <Route path="/profile" element={<Profile />} />
-              <Route path="/login" element={<Login />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
             <BottomNav />

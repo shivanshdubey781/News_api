@@ -53,7 +53,6 @@ _LONG_CONTEXT_TASKS = {
     TaskType.COMPARE,
     TaskType.TIMELINE,
     TaskType.VERIFY,
-    TaskType.ASK,
 }
 
 # ---------------------------------------------------------------------------

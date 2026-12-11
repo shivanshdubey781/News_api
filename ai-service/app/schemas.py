@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from pydantic import BaseModel, Field, HttpUrl
 
@@ -46,6 +46,10 @@ class Article(BaseModel):
     source_type: SourceType = SourceType.unknown
     snippet: Optional[str] = None
     language: str = "en"
+    state: Optional[str] = None
+    region_level: Optional[str] = None
+    title_en: Optional[str] = None
+    image_url: Optional[str] = None
 
 
 class Citation(BaseModel):
@@ -101,6 +105,14 @@ class ScoutRequest(BaseModel):
     country: Optional[str] = None
     sources: List[str] = Field(default_factory=list)
     limit: int = Field(default=10, ge=1, le=50)
+    state: Optional[str] = None
+    language: Optional[str] = None
+    detailed: Optional[bool] = None
+
+
+class ScoutResponse(BaseModel):
+    articles: List[Article] = Field(default_factory=list)
+    provider_status: Dict[str, str] = Field(default_factory=dict)
 
 
 class IngestRequest(BaseModel):
@@ -135,6 +147,7 @@ class AskRequest(BaseModel):
     investigation_id: str
     question: str
     stream: bool = False
+    source_articles: List[Article] = Field(default_factory=list, max_length=15)
 
 
 class AskResponse(BaseModel):
@@ -152,4 +165,6 @@ class HealthResponse(BaseModel):
     gemini_available: bool
     mongodb_connected: bool
     vector_store_ready: bool
+    newsdata_available: bool = False
+    gnews_available: bool = False
 

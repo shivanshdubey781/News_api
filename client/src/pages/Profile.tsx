@@ -1,7 +1,5 @@
 import React from 'react';
-import { useNavigate } from 'react-router-dom';
 import { ThemeToggle, useTheme } from '../components/ThemeToggle';
-import { authApi } from '../api/client';
 
 const SAVED_SOURCES = [
   { outlet: 'BBC News', url: 'https://bbc.com' },
@@ -10,18 +8,8 @@ const SAVED_SOURCES = [
 ];
 
 export const Profile: React.FC = () => {
-  const navigate = useNavigate();
   const { theme, setTheme } = useTheme();
   const [language, setLanguage] = React.useState<'EN' | 'HI'>('EN');
-
-  const handleLogout = async () => {
-    try {
-      await authApi.logout();
-      navigate('/login');
-    } catch {
-      navigate('/login');
-    }
-  };
 
   return (
     <main aria-label="Profile and settings" className="pb-24">
@@ -35,11 +23,11 @@ export const Profile: React.FC = () => {
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-full bg-[var(--color-accent)] text-[var(--color-accent-fg)]
                             flex items-center justify-center font-serif text-lg">
-              A
+              G
             </div>
             <div>
-              <p className="font-medium text-[var(--color-text)]">Alex Reporter</p>
-              <p className="text-sm font-mono text-[var(--color-text-secondary)]">journalist@example.com</p>
+              <p className="font-medium text-[var(--color-text)]">Guest access</p>
+              <p className="text-sm font-mono text-[var(--color-text-secondary)]">Smoke test</p>
             </div>
           </div>
         </div>
@@ -106,16 +94,6 @@ export const Profile: React.FC = () => {
           </p>
         </div>
 
-        {/* Logout */}
-        <button
-          onClick={handleLogout}
-          className="w-full py-3 rounded-2xl border-2 border-red-300 dark:border-red-800
-                     text-red-600 dark:text-red-400 font-medium text-sm touch-target
-                     hover:bg-red-50 dark:hover:bg-red-950/30 transition-colors"
-          aria-label="Sign out"
-        >
-          Sign out
-        </button>
       </div>
     </main>
   );

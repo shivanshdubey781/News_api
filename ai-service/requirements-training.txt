@@ -1,0 +1,7 @@
+# Optional dependencies for local LoRA fine-tuning. Install these in addition
+# to requirements.txt. Choose a PyTorch wheel appropriate for the host CPU/GPU.
+torch>=2.3
+transformers>=4.51
+peft>=0.14
+datasets>=3.0
+accelerate>=1.0

@@ -1,0 +1,507 @@
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  Image,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import * as Speech from 'expo-speech';
+import { Volume2, VolumeX, Wand2, Mic, Languages, Image as ImageIcon, RefreshCw } from 'lucide-react-native';
+import { useTheme } from '../../src/theme/ThemeContext';
+import { API_BASE } from '../../src/api/client';
+import AmbientBackground from '../../src/components/AmbientBackground';
+import GlassSurface from '../../src/components/GlassSurface';
+
+// ─── Language options ────────────────────────────────────────────────────────
+const LANGUAGES = [
+  { code: 'en', label: 'English', bcp47: 'en-IN' },
+  { code: 'hi', label: 'Hindi', bcp47: 'hi-IN' },
+  { code: 'or', label: 'Odia', bcp47: 'or-IN' },
+  { code: 'bn', label: 'Bengali', bcp47: 'bn-IN' },
+  { code: 'ta', label: 'Tamil', bcp47: 'ta-IN' },
+  { code: 'te', label: 'Telugu', bcp47: 'te-IN' },
+  { code: 'mr', label: 'Marathi', bcp47: 'mr-IN' },
+  { code: 'gu', label: 'Gujarati', bcp47: 'gu-IN' },
+  { code: 'kn', label: 'Kannada', bcp47: 'kn-IN' },
+];
+
+// ─── Voice Translator ────────────────────────────────────────────────────────
+function VoiceTranslator({ tokens }: { tokens: any }) {
+  const [inputText, setInputText] = useState('');
+  const [translatedText, setTranslatedText] = useState('');
+  const [selectedLang, setSelectedLang] = useState(LANGUAGES[1]); // Hindi default
+  const [loading, setLoading] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  const translateAndSpeak = async () => {
+    const text = inputText.trim();
+    if (!text) return;
+    Keyboard.dismiss();
+    setLoading(true);
+    setTranslatedText('');
+
+    try {
+      const res = await fetch(`${API_BASE}/ai/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: `Translate the following text to ${selectedLang.label}. Only output the translated text, nothing else:\n\n${text}`,
+        }),
+      });
+
+      let translated = text;
+      if (res.ok) {
+        const contentType = res.headers.get('content-type') ?? '';
+        if (contentType.includes('event-stream')) {
+          const reader = res.body?.getReader();
+          const decoder = new TextDecoder();
+          let acc = '';
+          while (reader) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const chunk = decoder.decode(value);
+            const lines = chunk.split('\n');
+            for (const line of lines) {
+              if (line.startsWith('data: ')) {
+                try {
+                  const d = JSON.parse(line.slice(6));
+                  if (d.token) acc += d.token;
+                } catch {}
+              }
+            }
+          }
+          if (acc) translated = acc.trim();
+        } else {
+          const data = await res.json();
+          if (data.answer) translated = data.answer.trim();
+        }
+      }
+
+      setTranslatedText(translated);
+
+      Speech.stop();
+      setIsSpeaking(true);
+      Speech.speak(translated, {
+        language: selectedLang.bcp47,
+        rate: 0.9,
+        onDone: () => setIsSpeaking(false),
+        onError: () => setIsSpeaking(false),
+      });
+    } catch (_e) {
+      setTranslatedText('Translation failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const stopSpeaking = () => {
+    Speech.stop();
+    setIsSpeaking(false);
+  };
+
+  return (
+    <GlassSurface borderRadius={24} intensity={40} contentStyle={styles.card}>
+      <View style={styles.cardHeader}>
+        <View style={[styles.iconBadge, { backgroundColor: tokens.accent + '20' }]}>
+          <Languages size={18} color={tokens.accent} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.cardTitle, { color: tokens.primary }]}>Voice Translator</Text>
+          <Text style={[styles.cardDesc, { color: tokens.secondary }]}>
+            Paste news text, pick an Indian language, and listen live.
+          </Text>
+        </View>
+      </View>
+
+      {/* Language selector */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.langScroll}>
+        {LANGUAGES.filter((l) => l.code !== 'en').map((lang) => {
+          const selected = selectedLang.code === lang.code;
+          return (
+            <Pressable
+              key={lang.code}
+              style={[
+                styles.langPill,
+                {
+                  backgroundColor: selected
+                    ? tokens.accent
+                    : (tokens.glassSubtle ?? tokens.chipBg),
+                  borderColor: selected
+                    ? 'rgba(255,255,255,0.45)'
+                    : (tokens.glassBorder ?? tokens.border),
+                },
+              ]}
+              onPress={() => setSelectedLang(lang)}
+            >
+              <Text
+                style={[
+                  styles.langPillText,
+                  {
+                    color: selected ? '#fff' : tokens.primary,
+                    fontWeight: selected ? '700' : '500',
+                  },
+                ]}
+              >
+                {lang.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      {/* Input */}
+      <TextInput
+        style={[
+          styles.textArea,
+          {
+            backgroundColor: tokens.inputBg,
+            borderColor: tokens.glassBorder ?? tokens.border,
+            color: tokens.primary,
+          },
+        ]}
+        placeholder="Paste news text here to translate…"
+        placeholderTextColor={tokens.secondary}
+        value={inputText}
+        onChangeText={setInputText}
+        multiline
+        numberOfLines={4}
+        textAlignVertical="top"
+      />
+
+      {/* Translated output */}
+      {translatedText ? (
+        <View
+          style={[
+            styles.translatedBox,
+            {
+              backgroundColor: tokens.glassSubtle ?? tokens.bg,
+              borderColor: tokens.glassBorder ?? tokens.border,
+            },
+          ]}
+        >
+          <Text style={[styles.translatedText, { color: tokens.primary }]}>{translatedText}</Text>
+        </View>
+      ) : null}
+
+      {/* Buttons */}
+      <View style={styles.btnRow}>
+        <Pressable
+          style={[styles.primaryBtn, { backgroundColor: tokens.accent, opacity: loading ? 0.7 : 1 }]}
+          onPress={translateAndSpeak}
+          disabled={loading || !inputText.trim()}
+        >
+          {loading ? (
+            <ActivityIndicator color="#fff" size="small" />
+          ) : (
+            <>
+              <Mic size={16} color="#fff" />
+              <Text style={styles.primaryBtnText}>Translate & Read</Text>
+            </>
+          )}
+        </Pressable>
+
+        {isSpeaking && (
+          <Pressable
+            style={[styles.iconBtn, { backgroundColor: '#EF4444' + '20', borderColor: '#EF4444' }]}
+            onPress={stopSpeaking}
+          >
+            <VolumeX size={18} color="#EF4444" />
+          </Pressable>
+        )}
+        {!isSpeaking && translatedText ? (
+          <Pressable
+            style={[
+              styles.iconBtn,
+              {
+                backgroundColor: tokens.glassSubtle ?? tokens.chipBg,
+                borderColor: tokens.glassBorder ?? tokens.border,
+              },
+            ]}
+            onPress={() => {
+              setIsSpeaking(true);
+              Speech.speak(translatedText, {
+                language: selectedLang.bcp47,
+                rate: 0.9,
+                onDone: () => setIsSpeaking(false),
+                onError: () => setIsSpeaking(false),
+              });
+            }}
+          >
+            <Volume2 size={18} color={tokens.accent} />
+          </Pressable>
+        ) : null}
+      </View>
+    </GlassSurface>
+  );
+}
+
+// ─── Text to Image ────────────────────────────────────────────────────────────
+function TextToImage({ tokens }: { tokens: any }) {
+  const [prompt, setPrompt] = useState('');
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const SUGGESTIONS = [
+    'Breaking news broadcast studio at night',
+    'Journalist reporting in front of parliament',
+    'Digital newspaper front page about climate change',
+    'Busy city street during protest coverage',
+    'Satellite dish and news van in a field',
+  ];
+
+  const generateImage = async () => {
+    const text = prompt.trim();
+    if (!text) return;
+    Keyboard.dismiss();
+    setLoading(true);
+    setError('');
+    setImageUri(null);
+
+    try {
+      const res = await fetch(`${API_BASE}/ai/image`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: text }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.detail || `Server error ${res.status}`);
+      }
+
+      const data = await res.json();
+      if (data.imageUrl) {
+        setImageUri(data.imageUrl);
+      } else if (data.imageBase64) {
+        setImageUri(`data:image/png;base64,${data.imageBase64}`);
+      } else {
+        throw new Error('No image in response');
+      }
+    } catch (e: any) {
+      setError(e.message || 'Image generation failed. Please try again.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <GlassSurface borderRadius={24} intensity={40} contentStyle={styles.card}>
+      <View style={styles.cardHeader}>
+        <View style={[styles.iconBadge, { backgroundColor: tokens.accent + '20' }]}>
+          <ImageIcon size={18} color={tokens.accent} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.cardTitle, { color: tokens.primary }]}>Text to Image</Text>
+          <Text style={[styles.cardDesc, { color: tokens.secondary }]}>
+            Describe a news scene or headline and generate an illustration.
+          </Text>
+        </View>
+      </View>
+
+      {/* Suggestions */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.langScroll}>
+        {SUGGESTIONS.map((s) => (
+          <Pressable
+            key={s}
+            style={[
+              styles.langPill,
+              {
+                backgroundColor: tokens.glassSubtle ?? tokens.chipBg,
+                borderColor: tokens.glassBorder ?? tokens.border,
+              },
+            ]}
+            onPress={() => setPrompt(s)}
+          >
+            <Text style={[styles.langPillText, { color: tokens.primary }]} numberOfLines={1}>
+              {s}
+            </Text>
+          </Pressable>
+        ))}
+      </ScrollView>
+
+      {/* Input */}
+      <TextInput
+        style={[
+          styles.textArea,
+          {
+            backgroundColor: tokens.inputBg,
+            borderColor: tokens.glassBorder ?? tokens.border,
+            color: tokens.primary,
+            minHeight: 72,
+          },
+        ]}
+        placeholder="Describe the image you want to generate…"
+        placeholderTextColor={tokens.secondary}
+        value={prompt}
+        onChangeText={setPrompt}
+        multiline
+        numberOfLines={3}
+        textAlignVertical="top"
+      />
+
+      <Pressable
+        style={[styles.primaryBtn, { backgroundColor: tokens.accent, opacity: loading ? 0.7 : 1 }]}
+        onPress={generateImage}
+        disabled={loading || !prompt.trim()}
+      >
+        {loading ? (
+          <ActivityIndicator color="#fff" size="small" />
+        ) : (
+          <>
+            <Wand2 size={16} color="#fff" />
+            <Text style={styles.primaryBtnText}>Generate Image</Text>
+          </>
+        )}
+      </Pressable>
+
+      {error ? (
+        <Text style={[styles.errorText, { color: '#EF4444' }]}>{error}</Text>
+      ) : null}
+
+      {imageUri ? (
+        <View style={styles.imageWrapper}>
+          <Image source={{ uri: imageUri }} style={styles.generatedImage} resizeMode="cover" />
+          <Pressable
+            style={[
+              styles.regenBtn,
+              {
+                backgroundColor: tokens.glassSubtle ?? tokens.chipBg,
+                borderColor: tokens.glassBorder ?? tokens.border,
+              },
+            ]}
+            onPress={generateImage}
+          >
+            <RefreshCw size={14} color={tokens.primary} />
+            <Text style={[styles.regenText, { color: tokens.primary }]}>Regenerate</Text>
+          </Pressable>
+        </View>
+      ) : null}
+    </GlassSurface>
+  );
+}
+
+// ─── Main screen ─────────────────────────────────────────────────────────────
+export default function ToolsScreen() {
+  const { tokens } = useTheme();
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: tokens.bg }]} edges={['top']}>
+      <AmbientBackground />
+      <KeyboardAvoidingView
+        style={{ flex: 1 }}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        keyboardVerticalOffset={80}
+      >
+        <ScrollView
+          contentContainerStyle={styles.scroll}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          <View style={styles.headerBlock}>
+            <Text style={[styles.pageTitle, { color: tokens.primary }]}>Tools</Text>
+            <Text style={[styles.pageSubtitle, { color: tokens.secondary }]}>
+              AI-powered utilities for news research & storytelling
+            </Text>
+          </View>
+
+          <VoiceTranslator tokens={tokens} />
+          <TextToImage tokens={tokens} />
+        </ScrollView>
+      </KeyboardAvoidingView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  scroll: { padding: 16, gap: 16, paddingBottom: 120 },
+  headerBlock: { marginBottom: 4 },
+  pageTitle: { fontSize: 28, fontFamily: 'DMSerifDisplay_400Regular', marginBottom: 2 },
+  pageSubtitle: { fontSize: 13, fontFamily: 'Outfit_300Light' },
+
+  card: {
+    padding: 18,
+    gap: 12,
+  },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  iconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardTitle: { fontSize: 18, fontFamily: 'DMSerifDisplay_400Regular' },
+  cardDesc: { fontSize: 12, fontFamily: 'Outfit_300Light', lineHeight: 17 },
+
+  langScroll: { marginBottom: 2 },
+  langPill: {
+    borderWidth: 1,
+    borderRadius: 100,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    marginRight: 8,
+  },
+  langPillText: { fontSize: 12, fontFamily: 'Outfit_300Light' },
+
+  textArea: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    fontSize: 14,
+    fontFamily: 'Outfit_300Light',
+    minHeight: 100,
+  },
+
+  translatedBox: {
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+  },
+  translatedText: { fontSize: 14, fontFamily: 'Outfit_300Light', lineHeight: 22 },
+
+  btnRow: { flexDirection: 'row', gap: 10, alignItems: 'center' },
+  primaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 13,
+    borderRadius: 14,
+  },
+  primaryBtnText: { color: '#fff', fontSize: 14, fontFamily: 'Outfit_300Light', fontWeight: '600' },
+
+  iconBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+
+  errorText: { fontSize: 12, fontFamily: 'Outfit_300Light', textAlign: 'center' },
+
+  imageWrapper: { gap: 8 },
+  generatedImage: { width: '100%', height: 220, borderRadius: 16 },
+  regenBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderWidth: 1,
+    borderRadius: 12,
+  },
+  regenText: { fontSize: 12, fontFamily: 'Outfit_300Light', fontWeight: '600' },
+});

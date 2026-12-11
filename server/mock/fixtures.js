@@ -1,10 +1,10 @@
 'use strict';
 
 const now = new Date().toISOString();
-const dayAgo = new Date(Date.now() - 86400000).toISOString();
-const twoDaysAgo = new Date(Date.now() - 172800000).toISOString();
-const threeDaysAgo = new Date(Date.now() - 259200000).toISOString();
-const weekAgo = new Date(Date.now() - 604800000).toISOString();
+const dayAgo = new Date(Date.now() - 3600000).toISOString();
+const twoDaysAgo = new Date(Date.now() - 7200000).toISOString();
+const threeDaysAgo = new Date(Date.now() - 14400000).toISOString();
+const weekAgo = new Date(Date.now() - 21600000).toISOString();
 
 const articles = [
   {

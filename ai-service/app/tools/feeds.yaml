@@ -1,0 +1,83 @@
+# feeds.yaml - Configured regional and national RSS news feeds
+# Schema:
+#   outlet: Publisher/outlet name
+#   language: Primary ISO language code (e.g., "hi", "en")
+#   state: Specific Indian state/UT or "national"
+#   region_level: "state" or "national"
+#   url: RSS feed URL
+#   source_type: "wire" | "primary" | "opinion" | "state_media" | "aggregator" | "unknown"
+#   enabled: true | false
+
+feeds:
+  - outlet: "The Indian Express"
+    language: "en"
+    state: "national"
+    region_level: "national"
+    url: "https://indianexpress.com/section/india/feed/"
+    source_type: "wire"
+    enabled: true
+
+  - outlet: "Times of India"
+    language: "en"
+    state: "national"
+    region_level: "national"
+    url: "https://timesofindia.indiatimes.com/rssfeeds/-2128936835.cms"
+    source_type: "wire"
+    enabled: true
+
+  - outlet: "Amar Ujala"
+    language: "hi"
+    state: "national"
+    region_level: "national"
+    url: "https://www.amarujala.com/rss/breaking-news.xml"
+    source_type: "wire"
+    enabled: true
+
+  - outlet: "Amar Ujala"
+    language: "hi"
+    state: "national"
+    region_level: "national"
+    url: "https://www.amarujala.com/rss/editors-pick.xml"
+    source_type: "opinion"
+    enabled: true
+
+  - outlet: "Amar Ujala"
+    language: "hi"
+    state: "Uttar Pradesh"
+    region_level: "state"
+    url: "https://www.amarujala.com/rss/uttar-pradesh.xml"
+    source_type: "wire"
+    enabled: true
+
+  - outlet: "Amar Ujala"
+    language: "hi"
+    state: "Uttarakhand"
+    region_level: "state"
+    url: "https://www.amarujala.com/rss/uttarakhand.xml"
+    source_type: "wire"
+    enabled: true
+
+  - outlet: "Amar Ujala"
+    language: "hi"
+    state: "Delhi"
+    region_level: "state"
+    url: "https://www.amarujala.com/rss/delhi.xml"
+    source_type: "wire"
+    enabled: true
+
+  - outlet: "Amar Ujala"
+    language: "hi"
+    state: "Bihar"
+    region_level: "state"
+    url: "https://www.amarujala.com/rss/bihar.xml"
+    source_type: "wire"
+    enabled: true
+
+  - outlet: "Dainik Jagran"
+    language: "hi"
+    state: "national"
+    region_level: "national"
+    url: "https://rss.jagran.com/rss/news/national.xml"
+    source_type: "wire"
+    enabled: true
+

@@ -119,12 +119,6 @@ export interface NewsFilters {
   query?: string;
 }
 
-export interface AuthUser {
-  id: string;
-  email: string;
-  name: string;
-}
-
 export type ApiError = {
   message: string;
   status: number;

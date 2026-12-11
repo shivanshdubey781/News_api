@@ -10,11 +10,12 @@ export function useNews(filters?: NewsFilters) {
   });
 }
 
-export function useNewsInfinite(tab: string) {
+export function useNewsInfinite(filters: NewsFilters, enabled = true) {
   return useInfiniteQuery({
-    queryKey: ['news-infinite', tab],
-    queryFn: ({ pageParam: _pageParam = 1 }) => newsApi.list({ topic: tab === 'For You' ? undefined : tab }),
-    initialPageParam: 1,
-    getNextPageParam: (_lastPage, pages) => pages.length + 1,
+    queryKey: ['news-infinite', filters],
+    queryFn: ({ pageParam = 0 }) => newsApi.list(filters, pageParam),
+    enabled,
+    initialPageParam: 0,
+    getNextPageParam: (lastPage, pages) => lastPage.length < 20 ? undefined : pages.length,
   });
 }

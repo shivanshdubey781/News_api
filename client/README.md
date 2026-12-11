@@ -36,14 +36,14 @@ npm install
 npm run dev
 ```
 
-The Express server runs on `http://localhost:3001` and provides `/api/*` endpoints.
+The Express server runs on `http://localhost:3005` and provides `/api/*` endpoints.
 
 ### 3. Run the Full Stack (Frontend + Express + FastAPI)
 
 1. Start the FastAPI backend:
    ```powershell
    cd ai-service
-   .\.venv\Scripts\uvicorn.exe app.main:app --host 0.0.0.0 --port 8001
+   .\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8011
    ```
 2. Start the Express server:
    ```bash

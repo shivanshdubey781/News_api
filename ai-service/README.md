@@ -9,13 +9,13 @@ Express Gateway (auth, rate-limit)
         │
         │  HTTP (X-Internal-Token)
         ▼
-FastAPI AI Service (this service, port 8001)
+FastAPI AI Service (this service, port 8011)
    ├── /scout    — fetch + normalise from RSS / Guardian / GDELT
    ├── /ingest   — extract → chunk → embed → store
    ├── /compare  — multi-outlet comparison (Gemini structured output)
    ├── /timeline — chronological timeline (Gemini structured output)
    ├── /verify   — fact-check checklist (Google FactCheck API + RAG)
-   ├── /ask      — LangGraph ReAct agent (SSE streaming support)
+   ├── /ask      — LangChain chat inference with optional RAG context (SSE streaming)
    └── /sources  — source log (JSON or CSV export)
         │
         ├── Chroma (persistent vector store, Gemini embeddings)
@@ -59,6 +59,34 @@ cp .env.example .env
 | `CHROMA_DIR` | optional | Default: `./chroma_data` |
 | `LOG_LEVEL` | optional | Default: `INFO` |
 | `HTTP_TIMEOUT` | optional | Default: `20` seconds |
+| `ENABLE_DAILY_CHAT_TRAINING` | optional | Default: `false`; enables local LoRA candidate training |
+| `LOCAL_TRAINING_BASE_MODEL` | when enabled | Hugging Face causal language model ID or local model path |
+| `LOCAL_TRAINING_OUTPUT_DIR` | optional | Default: `./training_artifacts` |
+| `LOCAL_TRAINING_MIN_EXAMPLES` | optional | Default: `10` new chat turns before a run |
+| `LOCAL_TRAINING_HOUR_UTC` | optional | Default: `3` (03:00 UTC) |
+| `LOCAL_TRAINING_MAX_SEQ_LENGTH` | optional | Default: `1024` tokens |
+
+### Optional: local daily chat fine-tuning
+
+This is actual local LoRA fine-tuning, separate from LangChain inference. It is
+disabled by default and does not replace the current Groq/Gemini models. Enable
+it only on a host with sufficient memory/storage and a compatible Hugging Face
+causal LM:
+
+```bash
+pip install -r requirements-training.txt
+```
+
+Set `ENABLE_DAILY_CHAT_TRAINING=true` and `LOCAL_TRAINING_BASE_MODEL` in `.env`.
+When the service is online, it checks once per day at `LOCAL_TRAINING_HOUR_UTC`
+and trains on new saved chat turns once the minimum example count is met. The
+adapter and training loss/runtime/example count are saved under
+`LOCAL_TRAINING_OUTPUT_DIR`; each successful run starts from the previous
+adapter. These are candidate adapters and require a separate evaluation and
+promotion step before they can affect production answers. The job uses local
+machine resources and may take a long time on CPU. Chat answers are model
+outputs, so fine-tuning on them can reinforce mistakes; review examples before
+enabling this for real users. No data is uploaded by this local training job.
 
 > **Security**: `.env` must never be committed. The service checks this on startup and exits if `.env` is not in `.gitignore`.
 
@@ -66,7 +94,7 @@ cp .env.example .env
 
 ```bash
 # Development
-uvicorn app.main:app --host 0.0.0.0 --port 8001 --reload
+uvicorn app.main:app --host 127.0.0.1 --port 8011 --reload
 
 # Or
 python -m app.main
@@ -85,7 +113,7 @@ After=network.target
 User=newsbot
 WorkingDirectory=/opt/news-investigator/ai-service
 EnvironmentFile=/opt/news-investigator/ai-service/.env
-ExecStart=/opt/news-investigator/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 2
+ExecStart=/opt/news-investigator/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8011 --workers 2
 Restart=always
 RestartSec=5
 
@@ -116,7 +144,7 @@ X-Internal-Token: <INTERNAL_SERVICE_TOKEN>
 No auth required.
 
 ```bash
-curl http://localhost:8001/health
+curl http://localhost:8011/health
 ```
 
 ```json
@@ -136,7 +164,7 @@ curl http://localhost:8001/health
 Fetch articles from multiple news sources.
 
 ```bash
-curl -X POST http://localhost:8001/scout \
+curl -X POST http://localhost:8011/scout \
   -H "X-Internal-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -157,7 +185,7 @@ Ingest articles into the knowledge base for an investigation.
 
 ```bash
 # From URLs
-curl -X POST http://localhost:8001/ingest \
+curl -X POST http://localhost:8011/ingest \
   -H "X-Internal-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -180,7 +208,7 @@ curl -X POST http://localhost:8001/ingest \
 Compare how outlets covered an event (structured Gemini output).
 
 ```bash
-curl -X POST http://localhost:8001/compare \
+curl -X POST http://localhost:8011/compare \
   -H "X-Internal-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -198,7 +226,7 @@ Response: `Comparison` object with per-outlet coverage, agreements, disagreement
 Build a chronological timeline.
 
 ```bash
-curl -X POST http://localhost:8001/timeline \
+curl -X POST http://localhost:8011/timeline \
   -H "X-Internal-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -216,7 +244,7 @@ Response: `Timeline` with dated events and source citations.
 Fact-check a claim (produces a checklist — the AI does NOT give a verdict).
 
 ```bash
-curl -X POST http://localhost:8001/verify \
+curl -X POST http://localhost:8011/verify \
   -H "X-Internal-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -235,7 +263,7 @@ Ask a grounded question (answered only from ingested sources).
 
 ```bash
 # JSON response
-curl -X POST http://localhost:8001/ask \
+curl -X POST http://localhost:8011/ask \
   -H "X-Internal-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{
@@ -245,7 +273,7 @@ curl -X POST http://localhost:8001/ask \
   }'
 
 # SSE streaming
-curl -X POST http://localhost:8001/ask \
+curl -X POST http://localhost:8011/ask \
   -H "X-Internal-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -H "Accept: text/event-stream" \
@@ -264,11 +292,11 @@ Get the source log.
 
 ```bash
 # JSON
-curl http://localhost:8001/sources/inv_001 \
+curl http://localhost:8011/sources/inv_001 \
   -H "X-Internal-Token: $TOKEN"
 
 # CSV export (for academic citation tracking)
-curl http://localhost:8001/sources/inv_001?format=csv \
+curl http://localhost:8011/sources/inv_001?format=csv \
   -H "X-Internal-Token: $TOKEN" \
   -o sources_inv_001.csv
 ```

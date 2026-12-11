@@ -2,7 +2,6 @@ import type {
   AiAskPayload,
   AiMessage,
   Article,
-  AuthUser,
   Case,
   NewsFilters,
   SourceLogEntry,
@@ -18,7 +17,6 @@ function isMock(): boolean {
 // ===== Typed fetch wrapper =====
 async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
-    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
       ...options?.headers,
@@ -34,7 +32,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
 
 // ===== News API =====
 export const newsApi = {
-  list: async (filters?: NewsFilters): Promise<Article[]> => {
+  list: async (filters?: NewsFilters, page = 0, limit = 20): Promise<Article[]> => {
     // Return mock fixtures directly if in mock mode
     if (isMock()) {
       return getFilteredMockArticles(filters);
@@ -49,6 +47,8 @@ export const newsApi = {
       if (filters?.dateFrom) params.set('dateFrom', filters.dateFrom);
       if (filters?.dateTo) params.set('dateTo', filters.dateTo);
       if (filters?.sourceType) params.set('sourceType', filters.sourceType);
+      params.set('page', String(page));
+      params.set('limit', String(limit));
       const qs = params.toString();
       return await apiFetch<Article[]>(`/news${qs ? `?${qs}` : ''}`);
     } catch (_err) {
@@ -194,35 +194,6 @@ export const casesApi = {
       return csvContent;
     }
     return `${BASE}/cases/${id}/sources.csv`;
-  },
-};
-
-// ===== Auth API =====
-export const authApi = {
-  me: async (): Promise<AuthUser> => {
-    if (isMock()) {
-      return { id: 'user-1', email: 'student@diploma.edu', name: 'Priya Sharma (Student)' };
-    }
-    try {
-      return await apiFetch<AuthUser>('/auth/me');
-    } catch {
-      return { id: 'user-1', email: 'student@diploma.edu', name: 'Priya Sharma (Student)' };
-    }
-  },
-
-  login: async (email: string, _password: string): Promise<AuthUser> => {
-    if (isMock()) {
-      return { id: 'user-1', email, name: email.split('@')[0] };
-    }
-    return apiFetch<AuthUser>('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password: _password }),
-    });
-  },
-
-  logout: async (): Promise<void> => {
-    if (isMock()) return;
-    return apiFetch<void>('/auth/logout', { method: 'POST' });
   },
 };
 

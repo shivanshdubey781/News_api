@@ -1,0 +1,21 @@
+[Unit]
+Description=NewsDesk Node API and web client
+Wants=network-online.target
+After=network-online.target news-ai.service
+Requires=news-ai.service
+
+[Service]
+Type=simple
+User=newsapp
+Group=newsapp
+WorkingDirectory=/opt/news-generator/server
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node /opt/news-generator/server/index.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

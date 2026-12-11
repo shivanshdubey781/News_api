@@ -11,4 +11,14 @@ dist-ssr/
 __pycache__/
 .pytest_cache/
 chroma_data/
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.tar.gz
+build/
+.expo/
+android/app/build/
+ios/build/
+
 
