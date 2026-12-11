@@ -63,4 +63,75 @@ test('news pagination, article AI context, and upstream failures', async t => {
       body: JSON.stringify({ message: 'Summarize', article: { headline: 'Story', url: 'https://example.com/selected', outlet: 'Outlet' } }) });
     assert.equal(response.status, 502);
   });
+  await t.test('live news outage returns 502 instead of empty array or sample fixtures', async () => {
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      return new Response('', { status: 503 });
+    };
+    const response = await originalFetch(`${base}/news?tab=world&page=0&limit=10`);
+    assert.equal(response.status, 502);
+    const body = await response.json();
+    assert.ok(body.error);
+    // Repeat request should still hit upstream and return 502 (not cached)
+    const second = await originalFetch(`${base}/news?tab=world&page=0&limit=10`);
+    assert.equal(second.status, 502);
+  });
+});
+
+test('mock mode normalizes fixtures and live Guardian logs omit API key', async t => {
+  const originalKey = process.env.GUARDIAN_API_KEY;
+  process.env.GUARDIAN_API_KEY = 'dummy-guardian-secret-12345';
+  const newsRoutePath = require.resolve('../routes/news');
+  delete require.cache[newsRoutePath];
+
+  let mockFlag = true;
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => { req.isMock = mockFlag; next(); });
+  app.use('/news', require('../routes/news'));
+
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = global.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(' '));
+
+  t.after(() => {
+    global.fetch = originalFetch;
+    console.warn = originalWarn;
+    if (originalKey === undefined) delete process.env.GUARDIAN_API_KEY;
+    else process.env.GUARDIAN_API_KEY = originalKey;
+    delete require.cache[newsRoutePath];
+    server.closeAllConnections();
+    server.close();
+  });
+
+  await t.test('req.isMock returns fixtures normalized with headline and summary', async () => {
+    mockFlag = true;
+    const response = await originalFetch(`${base}/news`);
+    assert.equal(response.status, 200);
+    const articles = await response.json();
+    assert.ok(Array.isArray(articles) && articles.length > 0);
+    assert.ok(articles[0].headline);
+    assert.equal(typeof articles[0].summary, 'string');
+  });
+
+  await t.test('Guardian and scout errors log reason without leaking API key', async () => {
+    mockFlag = false;
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      if (String(url).includes('guardianapis.com')) {
+        throw new Error(`request to ${url} failed: ECONNREFUSED`);
+      }
+      return new Response('', { status: 503 });
+    };
+    const response = await originalFetch(`${base}/news?tab=tech`);
+    assert.equal(response.status, 502);
+    const joined = warnings.join('\n');
+    assert.match(joined, /Guardian API fetch failed/);
+    assert.match(joined, /AI scout returned HTTP 503/);
+    assert.ok(!joined.includes('dummy-guardian-secret-12345'));
+  });
 });

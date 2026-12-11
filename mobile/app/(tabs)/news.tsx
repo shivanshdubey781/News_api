@@ -244,6 +244,12 @@ function NewsScreenContent() {
           ListEmptyComponent={
             <GlassSurface borderRadius={20} style={styles.errorState}>
               <Text style={[styles.errorText, { color: tokens.secondary }]}>No articles found.</Text>
+              <Pressable
+                onPress={() => refetch()}
+                style={[styles.retryBtn, { backgroundColor: tokens.accent }]}
+              >
+                <Text style={[styles.retryText, { color: tokens.accentText }]}>Try again</Text>
+              </Pressable>
             </GlassSurface>
           }
         />

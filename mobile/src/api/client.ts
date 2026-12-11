@@ -48,10 +48,12 @@ function uniqueArticles(items: Article[]): Article[] {
   const urls = new Set<string>();
   const titles = new Set<string>();
   return items.filter(a => {
-    const url = a.url.split('?')[0].replace(/\/$/, '').toLowerCase();
-    const title = a.headline.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-    if (urls.has(url) || titles.has(title)) return false;
-    urls.add(url); titles.add(title);
+    if (!a) return false;
+    const url = (a.url || '').split('?')[0].replace(/\/$/, '').toLowerCase();
+    const title = (a.headline || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+    if ((url && urls.has(url)) || (title && titles.has(title))) return false;
+    if (url) urls.add(url);
+    if (title) titles.add(title);
     return true;
   });
 }
@@ -59,7 +61,8 @@ function uniqueArticles(items: Article[]): Article[] {
 async function backendNews(params: Record<string, string>): Promise<Article[]> {
   const res = await apiFetch(`/news?${new URLSearchParams(params)}`);
   if (!res.ok) throw new Error('News is unavailable. Please retry.');
-  const articles = uniqueArticles(await res.json());
+  const data = await res.json();
+  const articles = uniqueArticles(Array.isArray(data) ? data : []);
   articles.forEach(a => liveArticleCache.set(a.id, a));
   return articles;
 }
@@ -78,7 +81,13 @@ export async function fetchNews(
     return all.slice(start, start + limit);
   }
 
-  if (!isMock()) return backendNews({ tab, page: String(page), limit: String(limit) });
+  if (!isMock()) {
+    const articles = await backendNews({ tab, page: String(page), limit: String(limit) });
+    if (page === 0 && articles.length === 0) {
+      throw new Error('No articles returned. Please retry.');
+    }
+    return articles;
+  }
 
   return getArticlesByTab(tab).slice(page * limit, (page + 1) * limit);
 
