@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -14,7 +14,26 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as Speech from 'expo-speech';
-import { Volume2, VolumeX, Wand2, Mic, Languages, Image as ImageIcon, RefreshCw } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
+import {
+  getRecordingPermissionsAsync,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+  useAudioRecorder,
+} from 'expo-audio';
+import {
+  Volume2,
+  VolumeX,
+  Wand2,
+  Mic,
+  Square,
+  Copy,
+  Check,
+  Languages,
+  Image as ImageIcon,
+  RefreshCw,
+} from 'lucide-react-native';
 import { useTheme } from '../../src/theme/ThemeContext';
 import { BlurTargetProvider } from '../../src/theme/BlurTargetContext';
 import { API_BASE } from '../../src/api/client';
@@ -283,7 +302,11 @@ function TextToImage({ tokens }: { tokens: any }) {
       if (data.imageUrl) {
         setImageUri(data.imageUrl);
       } else if (data.imageBase64) {
-        setImageUri(`data:image/png;base64,${data.imageBase64}`);
+        const mimeType =
+          typeof data.mimeType === 'string' && data.mimeType.trim()
+            ? data.mimeType.trim()
+            : 'image/png';
+        setImageUri(`data:${mimeType};base64,${data.imageBase64}`);
       } else {
         throw new Error('No image in response');
       }
@@ -390,6 +413,378 @@ function TextToImage({ tokens }: { tokens: any }) {
   );
 }
 
+const MAX_RECORD_SECONDS = 60;
+
+function formatTimer(seconds: number): string {
+  const clamped = Math.max(0, Math.min(MAX_RECORD_SECONDS, Math.floor(seconds)));
+  const mins = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const secs = String(clamped % 60).padStart(2, '0');
+  return `${mins}:${secs}`;
+}
+
+function formatLanguageLabel(lang: string): string {
+  const trimmed = lang.trim();
+  if (!trimmed) return 'Unknown';
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+// ─── Speak to English ─────────────────────────────────────────────────────────
+function SpeakToEnglish({ tokens }: { tokens: any }) {
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const [isRecording, setIsRecording] = useState(false);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState('');
+  const [originalText, setOriginalText] = useState('');
+  const [detectedLanguage, setDetectedLanguage] = useState('');
+  const [englishText, setEnglishText] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stopInFlightRef = useRef(false);
+
+  const clearRecordingTimer = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearRecordingTimer();
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      Speech.stop();
+      if (audioRecorder.isRecording) {
+        audioRecorder.stop().catch(() => {});
+      }
+    };
+  }, [audioRecorder]);
+
+  const stopAndTranslate = async () => {
+    if (stopInFlightRef.current) return;
+    stopInFlightRef.current = true;
+    clearRecordingTimer();
+    setIsRecording(false);
+    setUploading(true);
+    setError('');
+
+    try {
+      await audioRecorder.stop();
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(() => {});
+
+      const uri = audioRecorder.uri;
+      if (!uri) {
+        throw new Error('No audio recording was saved. Please try again.');
+      }
+
+      const formData = new FormData();
+      if (Platform.OS === 'web') {
+        const blob = await (await fetch(uri)).blob();
+        const mime = blob.type && blob.type.startsWith('audio/') ? blob.type : 'audio/webm';
+        formData.append('audio', blob, mime.includes('m4a') ? 'recording.m4a' : 'recording.webm');
+      } else {
+        const lower = uri.toLowerCase();
+        const ext = lower.endsWith('.3gp')
+          ? '3gp'
+          : lower.endsWith('.wav')
+          ? 'wav'
+          : lower.endsWith('.mp3')
+          ? 'mp3'
+          : lower.endsWith('.webm')
+          ? 'webm'
+          : 'm4a';
+        const mimeMap: Record<string, string> = {
+          '3gp': 'audio/3gpp',
+          wav: 'audio/wav',
+          mp3: 'audio/mpeg',
+          webm: 'audio/webm',
+          m4a: 'audio/m4a',
+        };
+        formData.append('audio', {
+          uri,
+          name: `recording.${ext}`,
+          type: mimeMap[ext] || 'audio/m4a',
+        } as any);
+      }
+
+      const res = await fetch(`${API_BASE}/ai/speech-to-english`, {
+        method: 'POST',
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(
+          errBody.detail || errBody.error || 'Could not translate your recording. Please try again.',
+        );
+      }
+
+      const data = await res.json();
+      setOriginalText(String(data.originalText || '').trim());
+      setDetectedLanguage(formatLanguageLabel(String(data.detectedLanguage || 'Unknown')));
+      setEnglishText(String(data.englishText || '').trim());
+    } catch (e: any) {
+      const msg = String(e?.message || '');
+      if (/network request failed|failed to fetch/i.test(msg)) {
+        setError('Could not connect to the server. Check your connection and try again.');
+      } else {
+        setError(msg || 'Something went wrong while translating your speech. Please try again.');
+      }
+    } finally {
+      setUploading(false);
+      stopInFlightRef.current = false;
+    }
+  };
+
+  const startRecording = async () => {
+    Keyboard.dismiss();
+    Speech.stop();
+    setIsSpeaking(false);
+    setError('');
+    setCopied(false);
+
+    try {
+      let perm = await getRecordingPermissionsAsync();
+      if (!perm.granted) {
+        perm = await requestRecordingPermissionsAsync();
+      }
+      if (!perm.granted) {
+        setError(
+          perm.canAskAgain === false
+            ? 'Microphone access was denied. Enable Microphone permission in your device settings to record.'
+            : 'Microphone permission is needed to record your voice.',
+        );
+        return;
+      }
+
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
+      });
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
+
+      setOriginalText('');
+      setDetectedLanguage('');
+      setEnglishText('');
+      setElapsedSec(0);
+      setIsRecording(true);
+
+      const startedAt = Date.now();
+      clearRecordingTimer();
+      timerRef.current = setInterval(() => {
+        const secs = Math.floor((Date.now() - startedAt) / 1000);
+        setElapsedSec(secs);
+        if (secs >= MAX_RECORD_SECONDS) {
+          stopAndTranslate();
+        }
+      }, 250);
+    } catch (_e: any) {
+      clearRecordingTimer();
+      setIsRecording(false);
+      setError('Could not start the microphone recording. Please try again.');
+    }
+  };
+
+  const handleToggleRecord = () => {
+    if (uploading) return;
+    if (isRecording) {
+      stopAndTranslate();
+    } else {
+      startRecording();
+    }
+  };
+
+  const copyEnglish = async () => {
+    if (!englishText) return;
+    await Clipboard.setStringAsync(englishText);
+    setCopied(true);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
+  };
+
+  const toggleSpeakEnglish = () => {
+    if (!englishText) return;
+    if (isSpeaking) {
+      Speech.stop();
+      setIsSpeaking(false);
+      return;
+    }
+    Speech.stop();
+    setIsSpeaking(true);
+    Speech.speak(englishText, {
+      language: 'en-US',
+      rate: 0.92,
+      onDone: () => setIsSpeaking(false),
+      onStopped: () => setIsSpeaking(false),
+      onError: () => setIsSpeaking(false),
+    });
+  };
+
+  return (
+    <GlassSurface borderRadius={24} intensity={40} contentStyle={styles.card}>
+      <View style={styles.cardHeader}>
+        <View style={[styles.iconBadge, { backgroundColor: tokens.accent + '20' }]}>
+          <Mic size={18} color={tokens.accent} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={[styles.cardTitle, { color: tokens.primary }]}>Speak to English</Text>
+          <Text style={[styles.cardDesc, { color: tokens.secondary }]}>
+            Record up to 60 seconds in any language and get an instant English translation.
+          </Text>
+        </View>
+      </View>
+
+      {isRecording ? (
+        <View
+          style={[
+            styles.timerRow,
+            {
+              backgroundColor: 'rgba(239, 68, 68, 0.12)',
+              borderColor: 'rgba(239, 68, 68, 0.35)',
+            },
+          ]}
+        >
+          <View style={styles.recordDot} />
+          <Text style={[styles.timerLabel, { color: tokens.primary }]}>Recording</Text>
+          <Text style={[styles.timerClock, { color: '#EF4444' }]}>
+            {formatTimer(elapsedSec)} / {formatTimer(MAX_RECORD_SECONDS)}
+          </Text>
+        </View>
+      ) : null}
+
+      <Pressable
+        style={[
+          styles.primaryBtn,
+          {
+            backgroundColor: isRecording ? '#EF4444' : tokens.accent,
+            opacity: uploading ? 0.7 : 1,
+          },
+        ]}
+        onPress={handleToggleRecord}
+        disabled={uploading}
+      >
+        {uploading ? (
+          <>
+            <ActivityIndicator color="#fff" size="small" />
+            <Text style={styles.primaryBtnText}>Transcribing & translating…</Text>
+          </>
+        ) : isRecording ? (
+          <>
+            <Square size={15} color="#fff" fill="#fff" />
+            <Text style={styles.primaryBtnText}>Stop Recording</Text>
+          </>
+        ) : (
+          <>
+            <Mic size={16} color="#fff" />
+            <Text style={styles.primaryBtnText}>Tap to Speak</Text>
+          </>
+        )}
+      </Pressable>
+
+      {error ? (
+        <Text style={[styles.errorText, { color: '#EF4444' }]}>{error}</Text>
+      ) : null}
+
+      {originalText ? (
+        <View
+          style={[
+            styles.translatedBox,
+            {
+              backgroundColor: tokens.glassSubtle ?? tokens.bg,
+              borderColor: tokens.glassBorder ?? tokens.border,
+              gap: 6,
+            },
+          ]}
+        >
+          <View style={styles.resultHeader}>
+            <Text style={[styles.resultLabel, { color: tokens.secondary }]}>Original Speech</Text>
+            <View
+              style={[
+                styles.langBadge,
+                {
+                  backgroundColor: tokens.accent + '18',
+                  borderColor: tokens.accent + '40',
+                },
+              ]}
+            >
+              <Text style={[styles.langBadgeText, { color: tokens.accent }]}>
+                {detectedLanguage || 'Unknown'}
+              </Text>
+            </View>
+          </View>
+          <Text style={[styles.translatedText, { color: tokens.primary }]}>{originalText}</Text>
+        </View>
+      ) : null}
+
+      {englishText ? (
+        <View
+          style={[
+            styles.translatedBox,
+            {
+              backgroundColor: tokens.glassSubtle ?? tokens.bg,
+              borderColor: tokens.glassBorder ?? tokens.border,
+              gap: 10,
+            },
+          ]}
+        >
+          <Text style={[styles.resultLabel, { color: tokens.secondary }]}>English Translation</Text>
+          <Text style={[styles.translatedText, { color: tokens.primary }]}>{englishText}</Text>
+          <View style={styles.speechActions}>
+            <Pressable
+              style={[
+                styles.actionChip,
+                {
+                  backgroundColor: tokens.inputBg,
+                  borderColor: tokens.glassBorder ?? tokens.border,
+                },
+              ]}
+              onPress={copyEnglish}
+            >
+              {copied ? (
+                <Check size={14} color="#10B981" />
+              ) : (
+                <Copy size={14} color={tokens.primary} />
+              )}
+              <Text style={[styles.actionChipText, { color: copied ? '#10B981' : tokens.primary }]}>
+                {copied ? 'Copied' : 'Copy'}
+              </Text>
+            </Pressable>
+
+            <Pressable
+              style={[
+                styles.actionChip,
+                {
+                  backgroundColor: isSpeaking ? '#EF4444' + '20' : tokens.inputBg,
+                  borderColor: isSpeaking ? '#EF4444' : (tokens.glassBorder ?? tokens.border),
+                },
+              ]}
+              onPress={toggleSpeakEnglish}
+            >
+              {isSpeaking ? (
+                <VolumeX size={14} color="#EF4444" />
+              ) : (
+                <Volume2 size={14} color={tokens.accent} />
+              )}
+              <Text
+                style={[
+                  styles.actionChipText,
+                  { color: isSpeaking ? '#EF4444' : tokens.primary },
+                ]}
+              >
+                {isSpeaking ? 'Stop Audio' : 'Read Aloud'}
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+    </GlassSurface>
+  );
+}
+
 // ─── Main screen ─────────────────────────────────────────────────────────────
 function ToolsScreenContent() {
   const { tokens } = useTheme();
@@ -414,6 +809,7 @@ function ToolsScreenContent() {
             </Text>
           </View>
 
+          <SpeakToEnglish tokens={tokens} />
           <VoiceTranslator tokens={tokens} />
           <TextToImage tokens={tokens} />
         </ScrollView>
@@ -513,4 +909,53 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   regenText: { fontSize: 12, fontFamily: 'Outfit_300Light', fontWeight: '600' },
+
+  timerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  recordDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#EF4444',
+  },
+  timerLabel: { fontSize: 13, fontFamily: 'Outfit_300Light', fontWeight: '600', flex: 1 },
+  timerClock: { fontSize: 13, fontFamily: 'DMMono_400Regular', fontWeight: '600' },
+  resultHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  resultLabel: {
+    fontSize: 11,
+    fontFamily: 'Outfit_300Light',
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+  },
+  langBadge: {
+    borderWidth: 1,
+    borderRadius: 100,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
+  },
+  langBadgeText: { fontSize: 11, fontFamily: 'Outfit_300Light', fontWeight: '600' },
+  speechActions: { flexDirection: 'row', gap: 8, marginTop: 2 },
+  actionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  actionChipText: { fontSize: 12, fontFamily: 'Outfit_300Light', fontWeight: '600' },
 });

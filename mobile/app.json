@@ -18,6 +18,9 @@
     },
     "android": {
       "package": "com.newsdesk.app",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#173D2B"
@@ -44,6 +47,13 @@
           "android": {
             "usesCleartextTraffic": true
           }
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Allow $(PRODUCT_NAME) to access your microphone to record speech for translation.",
+          "recordAudioAndroid": true
         }
       ]
     ],

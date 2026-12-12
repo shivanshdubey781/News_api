@@ -135,3 +135,336 @@ test('mock mode normalizes fixtures and live Guardian logs omit API key', async 
     assert.ok(!joined.includes('dummy-guardian-secret-12345'));
   });
 });
+
+test('POST /ai/image uses Gemini generateContent, x-goog-api-key header, and distinct error messages', async t => {
+  const originalKey = process.env.GEMINI_API_KEY;
+  const originalModel = process.env.GEMINI_IMAGE_MODEL;
+  process.env.GEMINI_API_KEY = 'dummy-gemini-secret-98765';
+  delete process.env.GEMINI_IMAGE_MODEL;
+
+  const app = express();
+  app.use(express.json());
+  app.use('/ai', require('../routes/ai'));
+
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = global.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(' '));
+
+  t.after(() => {
+    global.fetch = originalFetch;
+    console.warn = originalWarn;
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalKey;
+    if (originalModel === undefined) delete process.env.GEMINI_IMAGE_MODEL;
+    else process.env.GEMINI_IMAGE_MODEL = originalModel;
+    server.closeAllConnections();
+    server.close();
+  });
+
+  await t.test('uses default recommended model, x-goog-api-key header, and returns { imageBase64, mimeType }', async () => {
+    let seenUrl;
+    let seenHeaders;
+    let seenBody;
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      seenUrl = String(url);
+      seenHeaders = options?.headers || {};
+      seenBody = JSON.parse(options?.body || '{}');
+      return Response.json({
+        candidates: [{
+          content: {
+            parts: [
+              { text: 'Generated image' },
+              { inlineData: { mimeType: 'image/jpeg', data: 'QUJDREVGRw==' } },
+            ],
+          },
+        }],
+      });
+    };
+
+    const res = await originalFetch(`${base}/ai/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Newsroom studio at dawn' }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body, { imageBase64: 'QUJDREVGRw==', mimeType: 'image/jpeg' });
+    assert.equal(
+      seenUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-3:generateContent',
+    );
+    assert.ok(!seenUrl.includes('dummy-gemini-secret-98765'));
+    assert.equal(seenHeaders['x-goog-api-key'], 'dummy-gemini-secret-98765');
+    assert.deepEqual(seenBody.generationConfig?.responseModalities, ['TEXT', 'IMAGE']);
+    assert.equal(seenBody.contents?.[0]?.parts?.[0]?.text, 'Newsroom studio at dawn');
+  });
+
+  await t.test('respects GEMINI_IMAGE_MODEL override when set', async () => {
+    process.env.GEMINI_IMAGE_MODEL = 'gemini-nano-banana-2.1';
+    let seenUrl;
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      seenUrl = String(url);
+      return Response.json({
+        candidates: [{ content: { parts: [{ inlineData: { mimeType: 'image/png', data: 'aW1n' } }] } }],
+      });
+    };
+
+    const res = await originalFetch(`${base}/ai/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'City skyline' }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal(
+      seenUrl,
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-nano-banana-2.1:generateContent',
+    );
+    delete process.env.GEMINI_IMAGE_MODEL;
+  });
+
+  await t.test('returns distinct readable errors for bad key, missing billing, and retired model without leaking key', async () => {
+    warnings.length = 0;
+
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      return new Response(JSON.stringify({
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+          message: 'API key not valid for dummy-gemini-secret-98765. Please pass a valid API key.',
+          details: [{ reason: 'API_KEY_INVALID' }],
+        },
+      }), { status: 400 });
+    };
+    const badKeyRes = await originalFetch(`${base}/ai/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Test prompt' }),
+    });
+    assert.equal(badKeyRes.status, 502);
+    const badKeyBody = await badKeyRes.json();
+
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      return new Response(JSON.stringify({
+        error: {
+          code: 400,
+          status: 'FAILED_PRECONDITION',
+          message: 'Gemini API free tier is not available; enable billing.',
+        },
+      }), { status: 400 });
+    };
+    const billingRes = await originalFetch(`${base}/ai/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Test prompt' }),
+    });
+    assert.equal(billingRes.status, 502);
+    const billingBody = await billingRes.json();
+
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      return new Response(JSON.stringify({
+        error: {
+          code: 404,
+          status: 'NOT_FOUND',
+          message: 'models/imagen-3.0-generate-001 is not found for API version v1beta.',
+        },
+      }), { status: 404 });
+    };
+    const retiredRes = await originalFetch(`${base}/ai/image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: 'Test prompt' }),
+    });
+    assert.equal(retiredRes.status, 502);
+    const retiredBody = await retiredRes.json();
+
+    assert.match(badKeyBody.detail, /GEMINI_API_KEY/i);
+    assert.match(billingBody.detail, /billing/i);
+    assert.match(retiredBody.detail, /GEMINI_IMAGE_MODEL|unavailable|retired/i);
+    assert.equal(new Set([badKeyBody.detail, billingBody.detail, retiredBody.detail]).size, 3);
+
+    const logOutput = warnings.join('\n');
+    assert.match(logOutput, /\(400\)/);
+    assert.match(logOutput, /\(404\)/);
+    assert.match(logOutput, /enable billing/i);
+    assert.ok(!logOutput.includes('dummy-gemini-secret-98765'));
+  });
+});
+
+test('POST /ai/speech-to-english validates upload, calls Groq endpoints, handles errors and stricter rate limit', async t => {
+  const originalKey = process.env.GROQ_API_KEY;
+  process.env.GROQ_API_KEY = 'dummy-groq-secret-54321';
+
+  const app = express();
+  app.use(express.json());
+  app.use('/ai', require('../routes/ai'));
+
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const originalFetch = global.fetch;
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args.join(' '));
+
+  t.after(() => {
+    global.fetch = originalFetch;
+    console.warn = originalWarn;
+    if (originalKey === undefined) delete process.env.GROQ_API_KEY;
+    else process.env.GROQ_API_KEY = originalKey;
+    server.closeAllConnections();
+    server.close();
+  });
+
+  await t.test('rejects non-audio uploads and files exceeding 10 MB', async () => {
+    const textForm = new FormData();
+    textForm.append('audio', new Blob(['hello'], { type: 'text/plain' }), 'notes.txt');
+    const badTypeRes = await originalFetch(`${base}/ai/speech-to-english`, {
+      method: 'POST',
+      body: textForm,
+    });
+    assert.equal(badTypeRes.status, 400);
+    const badTypeBody = await badTypeRes.json();
+    assert.match(badTypeBody.detail, /audio/i);
+
+    const bigForm = new FormData();
+    const bigBuffer = Buffer.alloc(10 * 1024 * 1024 + 1024, 1);
+    bigForm.append('audio', new Blob([bigBuffer], { type: 'audio/m4a' }), 'huge.m4a');
+    const tooBigRes = await originalFetch(`${base}/ai/speech-to-english`, {
+      method: 'POST',
+      body: bigForm,
+    });
+    assert.equal(tooBigRes.status, 413);
+    const tooBigBody = await tooBigRes.json();
+    assert.match(tooBigBody.detail, /10 MB/i);
+  });
+
+  await t.test('returns 503 when GROQ_API_KEY is missing', async () => {
+    delete process.env.GROQ_API_KEY;
+    const form = new FormData();
+    form.append('audio', new Blob([Buffer.from('fake-audio')], { type: 'audio/m4a' }), 'clip.m4a');
+    const res = await originalFetch(`${base}/ai/speech-to-english`, {
+      method: 'POST',
+      body: form,
+    });
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.match(body.detail, /GROQ_API_KEY/i);
+    process.env.GROQ_API_KEY = 'dummy-groq-secret-54321';
+  });
+
+  await t.test('calls Groq transcriptions + translations with whisper-large-v3 and returns original + English', async () => {
+    const calls = [];
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      const urlStr = String(url);
+      calls.push({
+        url: urlStr,
+        auth: options?.headers?.Authorization,
+        model: options?.body?.get?.('model'),
+        responseFormat: options?.body?.get?.('response_format'),
+      });
+      if (urlStr.endsWith('/audio/transcriptions')) {
+        return Response.json({ text: 'नमस्ते दुनिया', language: 'hindi' });
+      }
+      return Response.json({ text: 'Hello world' });
+    };
+
+    const form = new FormData();
+    form.append('audio', new Blob([Buffer.from('fake-m4a')], { type: 'audio/m4a' }), 'voice.m4a');
+    const res = await originalFetch(`${base}/ai/speech-to-english`, {
+      method: 'POST',
+      body: form,
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.deepEqual(body, {
+      originalText: 'नमस्ते दुनिया',
+      detectedLanguage: 'hindi',
+      englishText: 'Hello world',
+    });
+    assert.equal(calls.length, 2);
+    assert.ok(calls.some(c => c.url === 'https://api.groq.com/openai/v1/audio/transcriptions'));
+    assert.ok(calls.some(c => c.url === 'https://api.groq.com/openai/v1/audio/translations'));
+    for (const c of calls) {
+      assert.equal(c.auth, 'Bearer dummy-groq-secret-54321');
+      assert.equal(c.model, 'whisper-large-v3');
+      assert.equal(c.responseFormat, 'verbose_json');
+    }
+  });
+
+  await t.test('returns clear errors for empty speech and Groq quota limits without logging key', async () => {
+    warnings.length = 0;
+
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      return Response.json({ text: '   ', language: 'english' });
+    };
+    const emptyForm = new FormData();
+    emptyForm.append('audio', new Blob([Buffer.from('silence')], { type: 'audio/m4a' }), 'silence.m4a');
+    const emptyRes = await originalFetch(`${base}/ai/speech-to-english`, {
+      method: 'POST',
+      body: emptyForm,
+    });
+    assert.equal(emptyRes.status, 422);
+    const emptyBody = await emptyRes.json();
+    assert.match(emptyBody.detail, /no speech/i);
+
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      return new Response(JSON.stringify({
+        error: { message: 'Rate limit reached for dummy-groq-secret-54321', type: 'requests', code: 'rate_limit_exceeded' },
+      }), { status: 429 });
+    };
+    const quotaForm = new FormData();
+    quotaForm.append('audio', new Blob([Buffer.from('audio')], { type: 'audio/m4a' }), 'voice.m4a');
+    const quotaRes = await originalFetch(`${base}/ai/speech-to-english`, {
+      method: 'POST',
+      body: quotaForm,
+    });
+    assert.equal(quotaRes.status, 429);
+    const quotaBody = await quotaRes.json();
+    assert.match(quotaBody.detail, /quota|rate limit/i);
+
+    const logOutput = warnings.join('\n');
+    assert.match(logOutput, /Groq (transcriptions|translations) error \(429\)/);
+    assert.ok(!logOutput.includes('dummy-groq-secret-54321'));
+  });
+
+  await t.test('enforces stricter speech rate limit (429 after 10 requests)', async () => {
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith(base)) return originalFetch(url, options);
+      if (String(url).endsWith('/audio/transcriptions')) {
+        return Response.json({ text: 'Hola', language: 'spanish' });
+      }
+      return Response.json({ text: 'Hello' });
+    };
+
+    // Previous 6 requests already hit the router; send additional requests until 429 triggers.
+    let hitRateLimit = false;
+    for (let i = 0; i < 6; i++) {
+      const form = new FormData();
+      form.append('audio', new Blob([Buffer.from('a')], { type: 'audio/m4a' }), 'a.m4a');
+      const r = await originalFetch(`${base}/ai/speech-to-english`, {
+        method: 'POST',
+        body: form,
+      });
+      if (r.status === 429) {
+        const body = await r.json();
+        assert.match(body.detail, /too many speech requests/i);
+        hitRateLimit = true;
+        break;
+      }
+      assert.equal(r.status, 200);
+    }
+    assert.ok(hitRateLimit, 'Expected speechRateLimiter to return 429 before 12 requests');
+  });
+});

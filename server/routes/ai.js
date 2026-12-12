@@ -2,8 +2,10 @@
 
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
 const fixtures = require('../mock/fixtures');
 const { scoutNews } = require('../lib/scout');
+const { speechRateLimiter } = require('../middleware/rateLimit');
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://127.0.0.1:8011';
 const INTERNAL_SERVICE_TOKEN = process.env.INTERNAL_SERVICE_TOKEN || '';
@@ -233,7 +235,79 @@ router.post('/verify', async (req, res) => {
   }
 });
 
-// POST /api/ai/image — Generate an image from a text prompt using Gemini
+const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-3';
+
+function formatGeminiImageError(status, rawBody, model, apiKey) {
+  let googleErr = {};
+  try {
+    const parsed = JSON.parse(rawBody);
+    googleErr = parsed?.error || parsed || {};
+  } catch (_e) {
+    // Non-JSON upstream error body
+  }
+
+  const rawMessage = String(googleErr.message || rawBody || `HTTP ${status}`).trim();
+  const safeMessage = apiKey ? rawMessage.split(apiKey).join('[REDACTED]') : rawMessage;
+  const googleStatus = String(googleErr.status || googleErr.code || '').toUpperCase();
+  const reasons = Array.isArray(googleErr.details)
+    ? googleErr.details.map((d) => d?.reason).filter(Boolean).join(',')
+    : '';
+  const combined = `${googleStatus} ${reasons} ${safeMessage}`;
+
+  if (
+    status === 401
+    || /API_KEY_INVALID|API_KEY_SERVICE_BLOCKED|authentication/i.test(combined)
+    || /api key not valid|invalid api key|expired.*api key|api key.*missing/i.test(safeMessage)
+  ) {
+    return {
+      safeMessage,
+      detail: 'Invalid or expired GEMINI_API_KEY. Verify the API key configured on the server.',
+    };
+  }
+
+  if (
+    status === 402
+    || googleStatus === 'FAILED_PRECONDITION'
+    || /payment_required|billing|free tier.*not available|paid tier|enable billing|prepay|limit:\s*0\b/i.test(combined)
+  ) {
+    return {
+      safeMessage,
+      detail: 'Gemini image generation requires an active billing plan on your Google AI project.',
+    };
+  }
+
+  if (
+    status === 404
+    || googleStatus === 'NOT_FOUND'
+    || /not found for API version|is not found|not supported for generateContent|retired|deprecated|shut down/i.test(combined)
+  ) {
+    return {
+      safeMessage,
+      detail: `Image model "${model}" is unavailable or retired. Update GEMINI_IMAGE_MODEL.`,
+    };
+  }
+
+  if (status === 429 || googleStatus === 'RESOURCE_EXHAUSTED') {
+    return {
+      safeMessage,
+      detail: 'Gemini image generation rate limit or quota exceeded. Please try again shortly.',
+    };
+  }
+
+  if (status === 403 || googleStatus === 'PERMISSION_DENIED') {
+    return {
+      safeMessage,
+      detail: `Gemini API permission denied: ${safeMessage}`,
+    };
+  }
+
+  return {
+    safeMessage,
+    detail: `Image generation failed (${status}): ${safeMessage}`,
+  };
+}
+
+// POST /api/ai/image — Generate an image from a text prompt using Gemini Nano Banana
 router.post('/image', async (req, res) => {
   const { prompt } = req.body || {};
   if (!prompt) return res.status(400).json({ detail: 'prompt is required' });
@@ -243,34 +317,242 @@ router.post('/image', async (req, res) => {
     return res.status(503).json({ detail: 'Image generation not configured (missing GEMINI_API_KEY)' });
   }
 
+  const model = (process.env.GEMINI_IMAGE_MODEL || '').trim() || DEFAULT_GEMINI_IMAGE_MODEL;
+
   try {
-    // Use Gemini imagen endpoint
     const geminiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-001:predict?key=${GEMINI_API_KEY}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': GEMINI_API_KEY,
+        },
         body: JSON.stringify({
-          instances: [{ prompt }],
-          parameters: { sampleCount: 1, aspectRatio: '1:1' },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: prompt }],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: {
+              aspectRatio: '1:1',
+            },
+          },
         }),
       },
     );
 
     if (!geminiRes.ok) {
       const errText = await geminiRes.text();
-      console.warn('[image] Gemini API error:', geminiRes.status, errText);
-      return res.status(502).json({ detail: `Image generation failed: ${geminiRes.status}` });
+      const { safeMessage, detail } = formatGeminiImageError(
+        geminiRes.status,
+        errText,
+        model,
+        GEMINI_API_KEY,
+      );
+      console.warn(`[image] Gemini API error (${geminiRes.status}): ${safeMessage}`);
+      return res.status(502).json({ detail });
     }
 
     const data = await geminiRes.json();
-    const b64 = data?.predictions?.[0]?.bytesBase64Encoded;
-    if (!b64) return res.status(502).json({ detail: 'No image in Gemini response' });
+    const parts = data?.candidates?.[0]?.content?.parts || [];
+    const imagePart = parts.find((part) => part?.inlineData?.data);
+    const imageBase64 = imagePart?.inlineData?.data;
+    if (!imageBase64) {
+      const blockReason = data?.promptFeedback?.blockReason || data?.candidates?.[0]?.finishReason;
+      const reasonSuffix = blockReason ? ` (${blockReason})` : '';
+      return res.status(502).json({ detail: `No image in Gemini response${reasonSuffix}` });
+    }
 
-    return res.json({ imageBase64: b64 });
+    const mimeType = imagePart.inlineData.mimeType || 'image/png';
+    return res.json({ imageBase64, mimeType });
   } catch (err) {
-    console.error('[image] Error:', err.message);
+    const safeErr = GEMINI_API_KEY
+      ? String(err?.message || err).split(GEMINI_API_KEY).join('[REDACTED]')
+      : String(err?.message || err);
+    console.error('[image] Error:', safeErr);
     return res.status(500).json({ detail: 'Internal error generating image' });
+  }
+});
+
+const GROQ_WHISPER_MODEL = 'whisper-large-v3';
+const MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+const MIME_EXT_MAP = {
+  'audio/m4a': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/mp4': 'm4a',
+  'audio/aac': 'm4a',
+  'audio/mpeg': 'mp3',
+  'audio/mp3': 'mp3',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/webm': 'webm',
+  'audio/ogg': 'ogg',
+  'audio/flac': 'flac',
+};
+
+const audioUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_AUDIO_BYTES },
+  fileFilter(_req, file, cb) {
+    if (file?.mimetype && /^audio\//i.test(file.mimetype)) {
+      return cb(null, true);
+    }
+    const err = new Error('Only audio files are supported.');
+    err.code = 'INVALID_AUDIO_TYPE';
+    return cb(err);
+  },
+}).fields([
+  { name: 'audio', maxCount: 1 },
+  { name: 'file', maxCount: 1 },
+]);
+
+function handleAudioUpload(req, res, next) {
+  audioUpload(req, res, (err) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ detail: 'Audio recording is too large (maximum 10 MB).' });
+    }
+    if (err.code === 'INVALID_AUDIO_TYPE' || err instanceof multer.MulterError) {
+      return res.status(400).json({ detail: err.message || 'Invalid audio upload.' });
+    }
+    return next(err);
+  });
+}
+
+function buildGroqAudioForm(file) {
+  const mime = String(file.mimetype || 'audio/m4a').split(';')[0].trim().toLowerCase();
+  const ext = MIME_EXT_MAP[mime] || 'm4a';
+  const baseName = (file.originalname || `recording.${ext}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+  const filename = /\.[a-z0-9]+$/i.test(baseName) ? baseName : `${baseName}.${ext}`;
+
+  const form = new FormData();
+  form.append('file', new Blob([file.buffer], { type: mime }), filename);
+  form.append('model', GROQ_WHISPER_MODEL);
+  form.append('response_format', 'verbose_json');
+  return form;
+}
+
+function formatGroqSpeechError(status, rawBody, apiKey) {
+  let errObj = {};
+  try {
+    const parsed = JSON.parse(rawBody);
+    errObj = parsed?.error || parsed || {};
+  } catch (_e) {
+    // Non-JSON upstream error body
+  }
+  const rawMessage = String(errObj.message || rawBody || `HTTP ${status}`).trim();
+  const safeMessage = apiKey ? rawMessage.split(apiKey).join('[REDACTED]') : rawMessage;
+  const errCode = String(errObj.code || errObj.type || '').toLowerCase();
+
+  if (status === 401 || /invalid_api_key|authentication/i.test(`${errCode} ${safeMessage}`)) {
+    return {
+      httpStatus: 502,
+      safeMessage,
+      detail: 'Speech service authentication failed. Check GROQ_API_KEY on the server.',
+    };
+  }
+  if (
+    status === 429
+    || /rate_limit|insufficient_quota|quota|too many requests/i.test(`${errCode} ${safeMessage}`)
+  ) {
+    return {
+      httpStatus: 429,
+      safeMessage,
+      detail: 'Groq speech quota or rate limit reached. Please wait a moment and try again.',
+    };
+  }
+  if (status === 413) {
+    return {
+      httpStatus: 413,
+      safeMessage,
+      detail: 'Audio recording exceeds the maximum size allowed by the speech service.',
+    };
+  }
+  return {
+    httpStatus: 502,
+    safeMessage,
+    detail: `Speech translation failed (${status}): ${safeMessage}`,
+  };
+}
+
+// POST /api/ai/speech-to-english — Transcribe original speech + detected language, and translate to English via Groq
+router.post('/speech-to-english', speechRateLimiter, handleAudioUpload, async (req, res) => {
+  const uploadedFile = req.file || req.files?.audio?.[0] || req.files?.file?.[0];
+  if (!uploadedFile) {
+    return res.status(400).json({ detail: 'Audio file is required.' });
+  }
+  if (!uploadedFile.buffer || uploadedFile.buffer.length === 0) {
+    return res.status(400).json({ detail: 'Recorded audio file is empty.' });
+  }
+
+  const GROQ_API_KEY = (process.env.GROQ_API_KEY || '').trim();
+  if (!GROQ_API_KEY) {
+    return res.status(503).json({
+      detail: 'Speak to English is not configured on the server (missing GROQ_API_KEY).',
+    });
+  }
+
+  try {
+    const headers = { Authorization: `Bearer ${GROQ_API_KEY}` };
+    const [transcribeRes, translateRes] = await Promise.all([
+      fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers,
+        body: buildGroqAudioForm(uploadedFile),
+      }),
+      fetch('https://api.groq.com/openai/v1/audio/translations', {
+        method: 'POST',
+        headers,
+        body: buildGroqAudioForm(uploadedFile),
+      }),
+    ]);
+
+    for (const [label, upstream] of [
+      ['transcriptions', transcribeRes],
+      ['translations', translateRes],
+    ]) {
+      if (!upstream.ok) {
+        const errText = await upstream.text();
+        const { httpStatus, safeMessage, detail } = formatGroqSpeechError(
+          upstream.status,
+          errText,
+          GROQ_API_KEY,
+        );
+        console.warn(`[speech] Groq ${label} error (${upstream.status}): ${safeMessage}`);
+        return res.status(httpStatus).json({ detail });
+      }
+    }
+
+    const [transcribeData, translateData] = await Promise.all([
+      transcribeRes.json(),
+      translateRes.json(),
+    ]);
+
+    const originalText = String(transcribeData?.text || '').trim();
+    const detectedLanguage = String(transcribeData?.language || '').trim() || 'Unknown';
+    const englishText = String(translateData?.text || '').trim();
+
+    if (!originalText && !englishText) {
+      return res.status(422).json({
+        detail: 'No speech was detected in the recording. Please speak clearly and try again.',
+      });
+    }
+
+    return res.json({
+      originalText: originalText || englishText,
+      detectedLanguage,
+      englishText: englishText || originalText,
+    });
+  } catch (err) {
+    const safeErr = GROQ_API_KEY
+      ? String(err?.message || err).split(GROQ_API_KEY).join('[REDACTED]')
+      : String(err?.message || err);
+    console.error('[speech] Error:', safeErr);
+    return res.status(500).json({ detail: 'Could not process the audio recording right now.' });
   }
 });
 
